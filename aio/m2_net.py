@@ -1,0 +1,1347 @@
+"""Inference components from AIOGym2. See LICENSE."""
+from __future__ import annotations
+from aio.controller import AIOController as AIOM2Controller
+import math
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from aio.dense_apc import RMSNorm, _to_tensor, symlog
+from aio.dense_v3 import DEFAULT_LAGS_V3, LOG_STD_MAX, LOG_STD_MIN, AxialPairMixV3, LayerCacheV3, NeuralMVGramV3, PairRefinerV3, SpatioTemporalBlockV3
+
+CF_M2: int = 24
+
+MF_M2: int = 12
+
+DEFAULT_LAG_BINS_M2: tuple[tuple[int, int], ...] = (
+    (1, 1),
+    (2, 2),
+    (3, 4),
+    (5, 6),
+    (7, 9),
+    (10, 13),
+    (14, 18),
+    (19, 24),
+    (25, 32),
+    (33, 42),
+    (43, 54),
+    (55, 68),
+    (69, 84),
+    (85, 104),
+    (105, 128),
+)
+
+def resolve_lag_bins(
+    lag_bins: Optional[tuple[tuple[int, int], ...]] = None,
+    max_lag: int = 128,
+) -> tuple[tuple[int, int], ...]:
+    src = DEFAULT_LAG_BINS_M2 if lag_bins is None else tuple((int(a), int(b)) for a, b in lag_bins)
+    ml = max(1, int(max_lag))
+    out: list[tuple[int, int]] = []
+    for lo, hi in src:
+        if lo <= ml:
+            out.append((max(1, lo), min(ml, hi)))
+    return tuple(out) if out else ((1, 1),)
+
+def _build_bin_matrix(lag_bins: tuple[tuple[int, int], ...], max_lag: int, mode: str = "mean") -> torch.Tensor:
+    """Build `(max_lag, n_bins)` lag-aggregation weight matrix (`lag_idx = lag - 1`)."""
+    mat = torch.zeros(max_lag, len(lag_bins), dtype=torch.float32)
+    for bi, (lo, hi) in enumerate(lag_bins):
+        w = float(hi - lo + 1)
+        scale = (1.0 / w) if mode == "mean" else (1.0 / math.sqrt(w))
+        mat[lo - 1 : hi, bi] = scale
+    return mat
+
+def _aggregate_bins_seq(
+    x_pad: torch.Tensor,
+    T: int,
+    max_lag: int,
+    lo_t: torch.Tensor,
+    hi_t: torch.Tensor,
+    scale_t: torch.Tensor,
+) -> torch.Tensor:
+    """Exact vectorized prefix-sum aggregation over all contiguous lag bins in O(T * n_bins).
+
+    Args:
+        x_pad: `(B, max_lag + T, nmv, D)` tensor where index `max_lag + t` is step `t`.
+    Returns:
+        `(B, T, nmv, n_bins, D)` float32 tensor matching `_aggregate_bins_step` to <1e-6.
+    """
+    dev = x_pad.device
+    cs = F.pad(x_pad.float().cumsum(dim=1), (0, 0, 0, 0, 1, 0))  # (B, max_lag + T + 1, nmv, D)
+    t_ar = torch.arange(T, device=dev, dtype=torch.long)[:, None]  # (T, 1)
+    end_idx = max_lag + t_ar - lo_t[None, :] + 1  # (T, n_bins)
+    sta_idx = max_lag + t_ar - hi_t[None, :]  # (T, n_bins)
+    # Gather via advanced indexing -> (B, T, n_bins, nmv, D) -> permute to (B, T, nmv, n_bins, D)
+    sums = cs[:, end_idx] - cs[:, sta_idx]
+    return (sums * scale_t[None, None, :, None, None]).permute(0, 1, 3, 2, 4).contiguous()
+
+def _aggregate_bins_step(
+    ring: torch.Tensor,
+    ptr: int,
+    filled: int,
+    max_lag: int,
+    ar_lags: torch.Tensor,
+    bin_mat: torch.Tensor,
+) -> torch.Tensor:
+    """Exact O(max_lag) single-step lag-bin aggregation matching `_aggregate_bins_seq` to <1e-6.
+
+    Args:
+        ring: `(B, nmv, max_lag + 1, D)` circular buffer (queried BEFORE inserting current step `t`).
+    Returns:
+        `(B, nmv, n_bins, D)` float32 tensor.
+    """
+    W_p = max_lag + 1
+    slots = (ptr - ar_lags) % W_p  # (max_lag,)
+    valid = (ar_lags <= filled).to(dtype=torch.float32)  # (max_lag,)
+    hist = ring.index_select(2, slots).float() * valid[None, None, :, None]  # (B, nmv, max_lag, D)
+    return torch.einsum("bmld,lk->bmkd", hist, bin_mat).contiguous()
+
+def encode_public_obs_m2(
+    obs: Mapping[str, Any],
+    prev_act: Optional[torch.Tensor] = None,
+    *,
+    device: Optional[torch.device] = None,
+    dtype: torch.dtype = torch.float32,
+    units: Optional[str] = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Encode public `Obs` into canonical direct-acting `(cv_feat (24), mv_feat (12), pairing, cm, mm, s_sign)`.
+
+    100% public `Obs` keys only, 100% unit- & offset-invariant, exact sign-mirror symmetry,
+    zero formulas / zero leakage. Exposes:
+      - CV (+4): `is_flat` (zero-latency freeze/silent-dropout cue), `has_pub_pair`, `log_n_mv_pub`, `y_in_zone`.
+      - MV (+4): `du_slew_can` (realized move in action units), `act_slip = pa_can - du_slew_can`
+        (valve slew-degrade / rail / stiction cue), `log_head_lo_slew`, `log_head_hi_slew` (steps to rail).
+    """
+    ref = obs["cv_value"]
+    dev = device if device is not None else (ref.device if isinstance(ref, torch.Tensor) else torch.device("cpu"))
+    g = lambda k: _to_tensor(obs[k], dev, dtype)  # noqa: E731
+
+    y = g("cv_value")
+    prev_y = g("cv_prev")
+    tgt = g("cv_target")
+    prev_tgt = g("cv_prev_target")
+    lo = g("cv_lo")
+    hi = g("cv_hi")
+    band = g("cv_band").clamp_min(1e-12)
+    tol = (_to_tensor(obs["cv_tol"], dev, dtype) if "cv_tol" in obs else band).clamp_min(1e-12)
+    cv_mask = g("cv_mask")
+    is_trk = g("cv_is_tracked")
+    is_zon = g("cv_is_zone")
+    is_dv = g("cv_is_dv")
+    known = g("cv_known")
+    age = g("cv_age")
+    prio = g("cv_priority")
+    dt_obs = g("dt")
+
+    u = g("mv_pos")
+    prev_u = g("mv_prev_pos")
+    u_lo = g("mv_lo")
+    u_hi = g("mv_hi")
+    slew = g("mv_slew")
+    mv_mask = g("mv_mask")
+    pairing = g("pairing")
+    gain_sign = g("gain_sign")
+
+    unbatched = y.ndim == 1
+    if unbatched:
+        y, prev_y, tgt, prev_tgt = y[None], prev_y[None], tgt[None], prev_tgt[None]
+        lo, hi, band, tol = lo[None], hi[None], band[None], tol[None]
+        cv_mask, is_trk, is_zon, is_dv = cv_mask[None], is_trk[None], is_zon[None], is_dv[None]
+        known, age, prio = known[None], age[None], prio[None]
+        u, prev_u, u_lo, u_hi, slew = u[None], prev_u[None], u_lo[None], u_hi[None], slew[None]
+        mv_mask, pairing, gain_sign = mv_mask[None], pairing[None], gain_sign[None]
+        dt_obs = dt_obs.reshape(1)
+
+    dt_b = dt_obs
+    while dt_b.ndim < y.ndim - 1:
+        dt_b = dt_b.unsqueeze(-1)
+    if dt_b.ndim == y.ndim - 1:
+        dt_b = dt_b.unsqueeze(-1)
+    dt_cv = dt_b.expand_as(y).clamp_min(1e-6)
+
+    # Convert cv_age to decision steps using explicit `units` from PublicSpec whenever supplied
+    # (Issue #175: never infer units globally across a batch of independent plants).
+    if units is not None:
+        u_mode = str(units).strip().lower()
+        if u_mode == "normalized":
+            age_steps = age
+        elif u_mode == "physical":
+            age_steps = age / dt_cv
+        else:
+            raise ValueError(f"Unsupported units={units!r}; expected 'normalized' or 'physical'")
+    else:
+        mv_act = mv_mask > 0.5
+        cv_act = cv_mask > 0.5
+        mv_bad = (((u_lo + 1.0).abs() > 1e-3) | ((u_hi - 1.0).abs() > 1e-3)) & mv_act
+        cv_bad = ((band - 1.0).abs() > 1e-3) & cv_act
+        is_norm_row = (~mv_bad.any(dim=-1)) & (~cv_bad.any(dim=-1))
+        age_steps = torch.where(is_norm_row.unsqueeze(-1), age, age / dt_cv)
+
+    pair_clean = pairing * cv_mask[..., :, None] * mv_mask[..., None, :]
+    known_b = known > 0.5
+    zero_cv = torch.zeros_like(y)
+    stiff = (band / tol).clamp(1.0, 200.0)
+
+    err_sc = torch.where(known_b, (y - tgt) / band, zero_cv)
+    dy_sc = torch.where(known_b, (y - prev_y) / band, zero_cv)
+    err_tol = torch.where(known_b, (y - tgt) / tol, zero_cv)
+    dy_tol = torch.where(known_b, (y - prev_y) / tol, zero_cv)
+    viol_lo = torch.where(known_b, F.relu(lo - y) / tol, zero_cv)
+    viol_hi = torch.where(known_b, F.relu(y - hi) / tol, zero_cv)
+    marg_lo = torch.where(known_b, F.relu(y - lo) / tol, zero_cv)
+    marg_hi = torch.where(known_b, F.relu(hi - y) / tol, zero_cv)
+    lo_rel = (lo - tgt) / band
+    hi_rel = (hi - tgt) / band
+    dtgt = (tgt - prev_tgt) / band
+    log_age = torch.log1p(age_steps.clamp_min(0.0))
+    log_dt = torch.log1p(dt_cv.clamp_min(0.0)) / 10.0
+
+    # New M.2 public CV features (100% unit- & offset-invariant)
+    is_flat = (((y - prev_y).abs() < 1e-7 * band) & known_b & (age_steps < 0.5)).to(dtype)
+    pub_deg = pair_clean.abs().sum(dim=-1)
+    has_pub_pair = (pub_deg > 0.5).to(dtype)
+    log_n_mv_pub = torch.log1p(pub_deg)
+    y_in_zone = ((y >= lo) & (y <= hi) & (is_zon > 0.5) & known_b).to(dtype)
+
+    cv_feat = (
+        torch.stack(
+            (
+                symlog(err_sc),
+                symlog(dy_sc),
+                symlog(err_tol),
+                symlog(dy_tol),
+                symlog(viol_lo),
+                symlog(viol_hi),
+                symlog(marg_lo),
+                symlog(marg_hi),
+                symlog(lo_rel),
+                symlog(hi_rel),
+                symlog(dtgt),
+                torch.log(stiff),
+                is_trk,
+                is_zon,
+                is_dv,
+                symlog(prio),
+                known_b.to(dtype),
+                log_age,
+                log_dt,
+                cv_mask,
+                is_flat,
+                has_pub_pair,
+                log_n_mv_pub,
+                y_in_zone,
+            ),
+            dim=-1,
+        )
+        * cv_mask[..., None]
+    )
+
+    s_sign = torch.where(gain_sign < -0.5, -torch.ones_like(gain_sign), torch.ones_like(gain_sign))
+    span = (u_hi - u_lo).clamp_min(1e-9)
+    slew_safe = slew.clamp_min(1e-9)
+    u_norm = 2.0 * (u - u_lo) / span - 1.0
+    du_norm = 2.0 * (u - prev_u) / span
+    slew_norm = 2.0 * torch.minimum(slew, span) / span
+
+    u_can = u_norm * s_sign
+    du_can = du_norm * s_sign
+    if prev_act is None:
+        pa_can = torch.zeros_like(u_can)
+    else:
+        pa = prev_act.to(device=dev, dtype=dtype)
+        if unbatched and pa.ndim == 1:
+            pa = pa[None]
+        pa_can = pa * s_sign
+
+    head_lo = (1.0 + u_can).clamp(0.0, 2.0)
+    head_hi = (1.0 - u_can).clamp(0.0, 2.0)
+    sign_can = (gain_sign.abs() > 0.5).to(dtype)
+
+    # New M.2 public MV features in slew-step coordinates (exact sign-mirror equivariant!)
+    du_slew_can = (((u - prev_u) / slew_safe) * s_sign).clamp(-2.0, 2.0)
+    act_slip = (pa_can - du_slew_can).clamp(-2.0, 2.0)
+    hl_raw = ((u - u_lo) / slew_safe).clamp_min(0.0)
+    hh_raw = ((u_hi - u) / slew_safe).clamp_min(0.0)
+    hl_can = torch.where(s_sign < 0.0, hh_raw, hl_raw)
+    hh_can = torch.where(s_sign < 0.0, hl_raw, hh_raw)
+    log_head_lo_slew = torch.log1p(hl_can)
+    log_head_hi_slew = torch.log1p(hh_can)
+
+    mv_feat = (
+        torch.stack(
+            (
+                u_can,
+                symlog(du_can * 4.0),
+                pa_can,
+                slew_norm,
+                head_lo,
+                head_hi,
+                sign_can,
+                mv_mask,
+                du_slew_can,
+                act_slip,
+                log_head_lo_slew,
+                log_head_hi_slew,
+            ),
+            dim=-1,
+        )
+        * mv_mask[..., None]
+    )
+
+    if unbatched:
+        return cv_feat[0], mv_feat[0], pair_clean[0], cv_mask[0], mv_mask[0], s_sign[0]
+    return cv_feat, mv_feat, pair_clean, cv_mask, mv_mask, s_sign
+
+@dataclass
+class CascadedEMACache:
+    e1: torch.Tensor  # (B, N, d_ms)
+    e2: torch.Tensor  # (B, N, d_ms)
+
+class CascadedMultiScaleMemoryM2(nn.Module):
+    """Pure-neural 2-stage cascaded learned exponential memory bank (exact O(1) step, zero formulas).
+
+    Computes learned 1st-stage EMA `e1` and 2nd-stage cascaded EMA `e2`, projecting
+    `[e1, e1 - e2, u - 2*e1 + e2]` so every CV/MV receives smooth noise-resistant level,
+    velocity, and curvature features across 4 learned timescales (3..384 steps).
+    """
+
+    def __init__(self, d: int, d_ms: Optional[int] = None) -> None:
+        super().__init__()
+        self.d = int(d)
+        self.d_ms = int(d_ms) if d_ms is not None else max(32, (d // 2) // 4 * 4)
+        self.norm = RMSNorm(d)
+        self.in_proj = nn.Linear(d, self.d_ms, bias=False)
+        self.out_proj = nn.Linear(3 * self.d_ms, d, bias=False)
+        nn.init.normal_(self.out_proj.weight, std=0.02 / math.sqrt(3.0))
+
+        self.decay_logits1 = nn.Parameter(self._init_band_logits((3.0, 12.0, 48.0, 192.0)))
+        self.decay_logits2 = nn.Parameter(self._init_band_logits((6.0, 24.0, 96.0, 384.0)))
+
+    def _init_band_logits(self, taus: tuple[float, ...]) -> torch.Tensor:
+        init_logits = torch.empty(self.d_ms, dtype=torch.float32)
+        chunk = max(1, self.d_ms // len(taus))
+        for i, tau in enumerate(taus):
+            g = math.exp(-1.0 / tau)
+            lo = i * chunk
+            hi = self.d_ms if i == len(taus) - 1 else min(self.d_ms, (i + 1) * chunk)
+            init_logits[lo:hi] = math.log(g / max(1e-6, 1.0 - g))
+        return init_logits
+
+    @staticmethod
+    def _scan_chunk(
+        u: torch.Tensor,
+        gam: torch.Tensor,
+        state0: Optional[torch.Tensor],
+        ema_block: int,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        B, T, N, C = u.shape
+        dev = u.device
+        BN = B * N
+        one_m_g = 1.0 - gam
+        e_c = (
+            state0.to(device=dev, dtype=torch.float32).reshape(BN, C).transpose(0, 1).contiguous()
+            if state0 is not None
+            else torch.zeros(C, BN, device=dev, dtype=torch.float32)
+        )
+        chunks: list[torch.Tensor] = []
+        cached_Lc = -1
+        cached_Mt: Optional[torch.Tensor] = None
+        cached_P: Optional[torch.Tensor] = None
+        with torch.amp.autocast(device_type=dev.type, enabled=False):
+            for s0 in range(0, T, ema_block):
+                s1 = min(s0 + ema_block, T)
+                Lc = s1 - s0
+                u_mat = u[:, s0:s1].permute(3, 0, 2, 1).reshape(C, BN, Lc)
+                if Lc != cached_Lc:
+                    ar = torch.arange(Lc, device=dev, dtype=torch.long)
+                    diff = ar[:, None] - ar[None, :]
+                    causal = diff >= 0
+                    d_cl = diff.clamp_min(0).float()
+                    M = (gam[:, None, None] ** d_cl[None, :, :]) * one_m_g[:, None, None]
+                    M = M.masked_fill(~causal[None, :, :], 0.0)
+                    cached_Mt = M.transpose(1, 2).contiguous()
+                    cached_P = (gam[:, None] ** (ar.float() + 1.0)[None, :]).unsqueeze(1)
+                    cached_Lc = Lc
+                assert cached_Mt is not None and cached_P is not None
+                e_mat = torch.bmm(u_mat, cached_Mt) + e_c.unsqueeze(-1) * cached_P
+                e_c = e_mat[:, :, -1]
+                chunks.append(e_mat.reshape(C, B, N, Lc).permute(1, 3, 2, 0))
+        return torch.cat(chunks, dim=1), e_c.transpose(0, 1).reshape(B, N, C).detach()
+
+    def forward_seq(
+        self,
+        x: torch.Tensor,
+        on: torch.Tensor,
+        *,
+        state0: Optional[CascadedEMACache] = None,
+        ema_block: int = 128,
+        need_output: bool = True,
+    ) -> tuple[Optional[torch.Tensor], CascadedEMACache]:
+        u = self.in_proj(self.norm(x)).float() * on.float()[..., None]
+        g1 = torch.sigmoid(self.decay_logits1.float()).clamp(0.45, 0.9985)
+        g2 = torch.sigmoid(self.decay_logits2.float()).clamp(0.45, 0.9990)
+        e1_seq, e1_end = self._scan_chunk(u, g1, state0.e1 if state0 is not None else None, ema_block)
+        e2_seq, e2_end = self._scan_chunk(e1_seq, g2, state0.e2 if state0 is not None else None, ema_block)
+        end = CascadedEMACache(e1=e1_end, e2=e2_end)
+        if not need_output:
+            return None, end
+        feat = torch.cat((e1_seq, e1_seq - e2_seq, u - 2.0 * e1_seq + e2_seq), dim=-1)
+        return self.out_proj(feat.to(x.dtype)) * on[..., None], end
+
+    def forward_step(
+        self,
+        x: torch.Tensor,
+        on: torch.Tensor,
+        state0: Optional[CascadedEMACache],
+    ) -> tuple[torch.Tensor, CascadedEMACache]:
+        B, _, N, _ = x.shape
+        dev, dt = x.device, x.dtype
+        u = self.in_proj(self.norm(x[:, 0])).float() * on[:, 0].float()[..., None]
+        if state0 is None:
+            e1_p = torch.zeros(B, N, self.d_ms, device=dev, dtype=torch.float32)
+            e2_p = torch.zeros(B, N, self.d_ms, device=dev, dtype=torch.float32)
+        else:
+            e1_p = state0.e1.to(device=dev, dtype=torch.float32)
+            e2_p = state0.e2.to(device=dev, dtype=torch.float32)
+        g1 = torch.sigmoid(self.decay_logits1.float()).clamp(0.45, 0.9985)
+        g2 = torch.sigmoid(self.decay_logits2.float()).clamp(0.45, 0.9990)
+        e1_n = g1 * e1_p + (1.0 - g1) * u
+        e2_n = g2 * e2_p + (1.0 - g2) * e1_n
+        feat = torch.cat((e1_n, e1_n - e2_n, u - 2.0 * e1_n + e2_n), dim=-1)
+        delta = self.out_proj(feat.to(dt)).unsqueeze(1) * on[..., None]
+        return delta, CascadedEMACache(e1=e1_n, e2=e2_n)
+
+@dataclass
+class GaplessPairCache:
+    ema: torch.Tensor      # (B, ncv, nmv, c_ema) float32
+    km_ring: torch.Tensor  # (B, nmv, max_lag + 1, k_p)
+    prev_cv: torch.Tensor  # (B, ncv, d)
+    prev_mv: torch.Tensor  # (B, nmv, d)
+    ptr: int
+    filled: int
+
+class GaplessLagPairMemoryM2(nn.Module):
+    """Pure-neural gapless 15-bin causal cross-correlation + dual-timescale EMA edge memory.
+
+    Covers EVERY integer lag `1..max_lag` (1..128) with zero blind gaps using exact contiguous
+    lag-bin aggregation (`forward_seq == forward_step < 1e-4`), pairing both current tokens and
+    causal 1-step innovations `(h, h[t] - h[t-1])`.
+    """
+
+    def __init__(
+        self,
+        d: int = 384,
+        d_pair: int = 48,
+        lag_bins: Optional[tuple[tuple[int, int], ...]] = None,
+        max_lag: int = 128,
+        k_per_bin: int = 4,
+        *,
+        residual_mode: bool = False,
+        fast_gamma: float = 0.88,
+        slow_gamma: float = 0.985,
+    ) -> None:
+        super().__init__()
+        self.d = int(d)
+        self.d_pair = int(d_pair)
+        self.lag_bins = resolve_lag_bins(lag_bins, max_lag=max_lag)
+        self.n_bins = len(self.lag_bins)
+        self.max_lag = max(hi for _, hi in self.lag_bins)
+        self.k_p = int(k_per_bin)
+        self.d_raw = self.n_bins * self.k_p
+        self.c_ema = 2 * self.d_raw
+        self.residual_mode = bool(residual_mode)
+
+        self.qn = RMSNorm(self.d)
+        self.qdn = RMSNorm(self.d)
+        self.kn = RMSNorm(self.d)
+        self.kdn = RMSNorm(self.d)
+        # Q projects to (n_bins * k_p) so each lag bin has dedicated query channels;
+        # K projects to k_p shared across lag bins so the ring buffer is 15x smaller & gapless!
+        self.q_cur = nn.Linear(self.d, self.d_raw, bias=False)
+        self.q_dif = nn.Linear(self.d, self.d_raw, bias=False)
+        self.k_cur = nn.Linear(self.d, self.k_p, bias=False)
+        self.k_dif = nn.Linear(self.d, self.k_p, bias=False)
+        self.cv_gate = nn.Linear(self.d, 1)
+        nn.init.zeros_(self.cv_gate.weight)
+        nn.init.constant_(self.cv_gate.bias, 0.5)
+
+        init_logits = torch.empty(self.c_ema, dtype=torch.float32)
+        init_logits[: self.d_raw] = math.log(fast_gamma / (1.0 - fast_gamma))
+        init_logits[self.d_raw :] = math.log(slow_gamma / (1.0 - slow_gamma))
+        self.decay_logits = nn.Parameter(init_logits)
+
+        in_dim = (self.c_ema + self.d_pair) if self.residual_mode else (self.c_ema + 1)
+        self.out_proj = nn.Sequential(
+            nn.Linear(in_dim, self.d_pair),
+            RMSNorm(self.d_pair),
+            nn.SiLU(),
+            nn.Linear(self.d_pair, self.d_pair),
+        )
+        if self.residual_mode:
+            nn.init.zeros_(self.out_proj[-1].weight)
+            nn.init.zeros_(self.out_proj[-1].bias)
+        else:
+            nn.init.normal_(self.out_proj[-1].weight, std=0.02)
+            nn.init.zeros_(self.out_proj[-1].bias)
+
+            self.cv_sum = nn.Linear(self.d, self.d_pair, bias=False)
+            self.mv_sum = nn.Linear(self.d, self.d_pair, bias=False)
+            self.att_heads = 4 if (self.d_pair % 4 == 0) else 1
+            self.att_c2m_e = nn.Linear(self.d_pair, self.att_heads, bias=False)
+            self.att_c2m_cv = nn.Linear(self.d, self.att_heads, bias=False)
+            self.att_m2c_e = nn.Linear(self.d_pair, self.att_heads, bias=False)
+            self.att_m2c_mv = nn.Linear(self.d, self.att_heads, bias=False)
+            nn.init.zeros_(self.att_c2m_e.weight)
+            nn.init.zeros_(self.att_c2m_cv.weight)
+            nn.init.zeros_(self.att_m2c_e.weight)
+            nn.init.zeros_(self.att_m2c_mv.weight)
+            self.msg_mv_out = nn.Linear(2 * self.d_pair, self.d, bias=False)
+            self.msg_cv_out = nn.Linear(self.d_pair, self.d, bias=False)
+            nn.init.normal_(self.msg_mv_out.weight, std=0.02)
+            nn.init.normal_(self.msg_cv_out.weight, std=0.02)
+
+        lo_t = torch.tensor([a for a, _ in self.lag_bins], dtype=torch.long)
+        hi_t = torch.tensor([b for _, b in self.lag_bins], dtype=torch.long)
+        scale_t = torch.tensor([1.0 / float(b - a + 1) for a, b in self.lag_bins], dtype=torch.float32)
+        self.register_buffer("_lo_t", lo_t, persistent=False)
+        self.register_buffer("_hi_t", hi_t, persistent=False)
+        self.register_buffer("_scale_t", scale_t, persistent=False)
+        self.register_buffer("_ar_lags", torch.arange(1, self.max_lag + 1, dtype=torch.long), persistent=False)
+        self.register_buffer("_bin_mat", _build_bin_matrix(self.lag_bins, self.max_lag, mode="mean"), persistent=False)
+
+    def _gammas(self) -> torch.Tensor:
+        return torch.sigmoid(self.decay_logits.float()).clamp(0.45, 0.998)
+
+    def _extract_km_prefix(self, cache: GaplessPairCache) -> torch.Tensor:
+        W_p = self.max_lag + 1
+        offsets = torch.arange(self.max_lag, 0, -1, device=cache.km_ring.device, dtype=torch.long)
+        slots = (cache.ptr - offsets) % W_p
+        pref = cache.km_ring.index_select(2, slots).permute(0, 2, 1, 3)  # (B, max_lag, nmv, k_p)
+        valid = (offsets <= cache.filled).to(pref.dtype)[None, :, None, None]
+        return pref * valid
+
+    def _node_messages(
+        self,
+        h_cv: torch.Tensor,
+        h_mv: torch.Tensor,
+        z_pair: torch.Tensor,
+        cm: torch.Tensor,
+        mm: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        H = self.att_heads
+        dh_p = self.d_pair // H
+        cv_s = self.cv_sum(h_cv) * cm[..., None]
+        mv_s = self.mv_sum(h_mv) * mm[..., None]
+
+        e_c2m = self.att_c2m_e(z_pair) + self.att_c2m_cv(h_cv).unsqueeze(-2)
+        w_c2m = torch.softmax(e_c2m.float().masked_fill(~(cm > 0.5)[..., :, None, None], -1e4), dim=-3).to(z_pair.dtype) * cm[..., :, None, None]
+        zp_w_c2m = (z_pair.reshape(*z_pair.shape[:-1], H, dh_p) * w_c2m.unsqueeze(-1)).reshape_as(z_pair)
+        m_cv_to_mv = torch.einsum("...ijd,...id->...jd", zp_w_c2m, cv_s)
+        z_mv_mean = zp_w_c2m.sum(dim=-3)
+        d_mv = self.msg_mv_out(torch.cat((m_cv_to_mv, z_mv_mean), dim=-1)) * mm[..., None]
+
+        e_m2c = self.att_m2c_e(z_pair) + self.att_m2c_mv(h_mv).unsqueeze(-3)
+        w_m2c = torch.softmax(e_m2c.float().masked_fill(~(mm > 0.5)[..., None, :, None], -1e4), dim=-2).to(z_pair.dtype) * mm[..., None, :, None]
+        zp_w_m2c = (z_pair.reshape(*z_pair.shape[:-1], H, dh_p) * w_m2c.unsqueeze(-1)).reshape_as(z_pair)
+        m_mv_to_cv = torch.einsum("...ijd,...jd->...id", zp_w_m2c, mv_s)
+        d_cv = self.msg_cv_out(m_mv_to_cv) * cm[..., None]
+        return d_cv, d_mv
+
+    def forward_seq(
+        self,
+        h_cv: torch.Tensor,
+        h_mv: torch.Tensor,
+        extra: torch.Tensor,
+        cm: torch.Tensor,
+        mm: torch.Tensor,
+        *,
+        pair_state0: Optional[GaplessPairCache] = None,
+        ema_block: int = 128,
+        need_output: bool = True,
+    ) -> tuple[Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor], GaplessPairCache]:
+        B, T, ncv, _ = h_cv.shape
+        nmv = h_mv.shape[2]
+        dev, dt = h_cv.device, h_cv.dtype
+
+        if pair_state0 is not None and pair_state0.filled > 0:
+            cv_prev = torch.cat((pair_state0.prev_cv[:, None].to(device=dev, dtype=dt), h_cv[:, :-1]), dim=1)
+            mv_prev = torch.cat((pair_state0.prev_mv[:, None].to(device=dev, dtype=dt), h_mv[:, :-1]), dim=1)
+        else:
+            cv_prev = torch.cat((h_cv[:, :1], h_cv[:, :-1]), dim=1)
+            mv_prev = torch.cat((h_mv[:, :1], h_mv[:, :-1]), dim=1)
+        dh_cv = (h_cv - cv_prev) * cm[..., None]
+        dh_mv = (h_mv - mv_prev) * mm[..., None]
+
+        qn_c, dn_c = self.qn(h_cv), self.qdn(dh_cv)
+        q = torch.tanh(self.q_cur(qn_c) + self.q_dif(dn_c)).reshape(B, T, ncv, self.n_bins, self.k_p)
+        g_cv = torch.sigmoid(self.cv_gate(dn_c if self.residual_mode else qn_c)).reshape(B, T, ncv, 1, 1)
+        q_g = (q * g_cv) * cm[..., None, None]
+
+        k = torch.tanh(self.k_cur(self.kn(h_mv)) + self.k_dif(self.kdn(dh_mv))) * mm[..., None]  # (B, T, nmv, k_p)
+
+        if pair_state0 is not None:
+            km_pref = self._extract_km_prefix(pair_state0).to(device=dev, dtype=k.dtype)
+            e_carry = pair_state0.ema.to(device=dev, dtype=torch.float32)
+            prev_filled = pair_state0.filled
+        else:
+            km_pref = k.new_zeros(B, self.max_lag, nmv, self.k_p)
+            e_carry = torch.zeros(B, ncv, nmv, self.c_ema, device=dev, dtype=torch.float32)
+            prev_filled = 0
+
+        k_pad = torch.cat((km_pref, k), dim=1)  # (B, max_lag + T, nmv, k_p)
+        k_bins = _aggregate_bins_seq(k_pad, T, self.max_lag, self._lo_t, self._hi_t, self._scale_t)  # (B, T, nmv, n_bins, k_p)
+
+        psi = (q_g.float().unsqueeze(3) * k_bins.unsqueeze(2)).reshape(B, T, ncv, nmv, self.d_raw)
+        pair_m = (cm[..., :, None] * mm[..., None, :]).float()
+        psi = psi * pair_m[..., None]
+
+        gam = self._gammas()
+        one_m_g = 1.0 - gam
+        D_raw = self.d_raw
+        C = self.c_ema
+        N_p = B * ncv * nmv
+
+        e_chunks: list[torch.Tensor] = []
+        e_c_all = e_carry.reshape(N_p, C).transpose(0, 1).contiguous()
+        e_cf = e_c_all[:D_raw]
+        e_cs = e_c_all[D_raw:]
+        gam_f, gam_s = gam[:D_raw], gam[D_raw:]
+        omg_f, omg_s = one_m_g[:D_raw], one_m_g[D_raw:]
+        cached_Lc = -1
+        Mt_f = Mt_s = Pf = Ps = None
+        with torch.amp.autocast(device_type=dev.type, enabled=False):
+            for s0 in range(0, T, ema_block):
+                s1 = min(s0 + ema_block, T)
+                Lc = s1 - s0
+                u_mat = psi[:, s0:s1].permute(4, 0, 2, 3, 1).reshape(D_raw, N_p, Lc)
+                if Lc != cached_Lc:
+                    ar = torch.arange(Lc, device=dev, dtype=torch.long)
+                    diff = ar[:, None] - ar[None, :]
+                    causal = diff >= 0
+                    d_cl = diff.clamp_min(0).float()
+                    Mf = ((gam_f[:, None, None] ** d_cl[None, :, :]) * omg_f[:, None, None]).masked_fill(~causal[None, :, :], 0.0)
+                    Ms = ((gam_s[:, None, None] ** d_cl[None, :, :]) * omg_s[:, None, None]).masked_fill(~causal[None, :, :], 0.0)
+                    Mt_f = Mf.transpose(1, 2).contiguous()
+                    Mt_s = Ms.transpose(1, 2).contiguous()
+                    Pf = (gam_f[:, None] ** (ar.float() + 1.0)[None, :]).unsqueeze(1)
+                    Ps = (gam_s[:, None] ** (ar.float() + 1.0)[None, :]).unsqueeze(1)
+                    cached_Lc = Lc
+                assert Mt_f is not None and Mt_s is not None and Pf is not None and Ps is not None
+                ef_mat = torch.bmm(u_mat, Mt_f) + e_cf.unsqueeze(-1) * Pf
+                es_mat = torch.bmm(u_mat, Mt_s) + e_cs.unsqueeze(-1) * Ps
+                e_cf = ef_mat[:, :, -1]
+                e_cs = es_mat[:, :, -1]
+                if need_output:
+                    e_cat = torch.cat((ef_mat, es_mat), dim=0)
+                    e_chunks.append(e_cat.reshape(C, B, ncv, nmv, Lc).permute(1, 4, 2, 3, 0))
+
+        e_c = torch.cat((e_cf, e_cs), dim=0)
+        e_final = e_c.transpose(0, 1).reshape(B, ncv, nmv, C)
+        W_p = self.max_lag + 1
+        tail = k_pad[:, -self.max_lag :].permute(0, 2, 1, 3).contiguous()
+        ring = tail.new_zeros(B, nmv, W_p, self.k_p)
+        ring[:, :, : self.max_lag] = tail
+        end_cache = GaplessPairCache(
+            ema=e_final.detach(),
+            km_ring=ring.detach(),
+            prev_cv=h_cv[:, -1].detach(),
+            prev_mv=h_mv[:, -1].detach(),
+            ptr=self.max_lag % W_p,
+            filled=min(prev_filled + T, self.max_lag),
+        )
+        if not need_output:
+            return None, None, None, end_cache
+
+        e_seq = torch.cat(e_chunks, dim=1)
+        pm = (cm[..., :, None] * mm[..., None, :])[..., None].to(dt)
+        if self.residual_mode:
+            z_pair = (extra + self.out_proj(torch.cat((e_seq.to(dt), extra), dim=-1))) * pm
+            return z_pair, None, None, end_cache
+
+        z_in = torch.cat((e_seq.to(dt), extra.to(dt).unsqueeze(-1)), dim=-1)
+        z_pair = self.out_proj(z_in) * pm
+        d_cv, d_mv = self._node_messages(h_cv, h_mv, z_pair, cm, mm)
+        return z_pair, d_cv, d_mv, end_cache
+
+    def forward_step(
+        self,
+        h_cv: torch.Tensor,
+        h_mv: torch.Tensor,
+        extra: torch.Tensor,
+        cm: torch.Tensor,
+        mm: torch.Tensor,
+        cache: Optional[GaplessPairCache],
+    ) -> tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], GaplessPairCache]:
+        B, _, ncv, _ = h_cv.shape
+        nmv = h_mv.shape[2]
+        dev, dt = h_cv.device, h_cv.dtype
+        W_p = self.max_lag + 1
+
+        if cache is None:
+            cache = GaplessPairCache(
+                ema=torch.zeros(B, ncv, nmv, self.c_ema, device=dev, dtype=torch.float32),
+                km_ring=h_mv.new_zeros(B, nmv, W_p, self.k_p),
+                prev_cv=h_cv.new_zeros(B, ncv, self.d),
+                prev_mv=h_mv.new_zeros(B, nmv, self.d),
+                ptr=0,
+                filled=0,
+            )
+
+        if cache.filled > 0:
+            dh_cv = (h_cv[:, 0] - cache.prev_cv.to(device=dev, dtype=dt)) * cm[:, 0, :, None]
+            dh_mv = (h_mv[:, 0] - cache.prev_mv.to(device=dev, dtype=dt)) * mm[:, 0, :, None]
+        else:
+            dh_cv = torch.zeros_like(h_cv[:, 0])
+            dh_mv = torch.zeros_like(h_mv[:, 0])
+
+        qn_c, dn_c = self.qn(h_cv[:, 0]), self.qdn(dh_cv)
+        q = torch.tanh(self.q_cur(qn_c) + self.q_dif(dn_c)).reshape(B, ncv, self.n_bins, self.k_p)
+        g_cv = torch.sigmoid(self.cv_gate(dn_c if self.residual_mode else qn_c)).reshape(B, ncv, 1, 1)
+        q_g = (q * g_cv) * cm[:, 0, :, None, None]
+
+        k_cur = torch.tanh(self.k_cur(self.kn(h_mv[:, 0])) + self.k_dif(self.kdn(dh_mv))) * mm[:, 0, :, None]
+
+        k_bins = _aggregate_bins_step(cache.km_ring, cache.ptr, cache.filled, self.max_lag, self._ar_lags, self._bin_mat)
+
+        cache.km_ring[:, :, cache.ptr] = k_cur
+        cache.prev_cv = h_cv[:, 0].detach()
+        cache.prev_mv = h_mv[:, 0].detach()
+        cache.ptr = (cache.ptr + 1) % W_p
+        cache.filled = min(cache.filled + 1, self.max_lag)
+
+        psi = (q_g.float().unsqueeze(2) * k_bins.unsqueeze(1)).reshape(B, ncv, nmv, self.d_raw)
+        pair_m = (cm[:, 0, :, None] * mm[:, 0, None, :]).float()
+        psi = psi * pair_m[..., None]
+
+        gam = self._gammas()
+        cache.ema = gam * cache.ema + (1.0 - gam) * torch.cat((psi, psi), dim=-1)
+
+        pm = (cm[:, 0, :, None] * mm[:, 0, None, :])[..., None].to(dt)
+        if self.residual_mode:
+            upd = self.out_proj(torch.cat((cache.ema.to(dt), extra[:, 0]), dim=-1))
+            return ((extra[:, 0] + upd) * pm).unsqueeze(1), None, None, cache
+
+        z_in = torch.cat((cache.ema.to(dt), extra[:, 0].to(dt).unsqueeze(-1)), dim=-1)
+        z_pair = (self.out_proj(z_in) * pm).unsqueeze(1)
+        d_cv, d_mv = self._node_messages(h_cv, h_mv, z_pair, cm, mm)
+        return z_pair, d_cv, d_mv, cache
+
+@dataclass
+class PipeRingCache:
+    mv_ring: torch.Tensor  # (B, nmv, max_lag + 1, k_pipe)
+    ptr: int
+    filled: int
+
+class NeuralPipelineMemoryM2(nn.Module):
+    """Pure-neural edge-conditioned multi-lag MV-history convolution into CV hidden states.
+
+    Gives every CV `i` a direct learned prediction of all in-flight MV moves `[t-128..t-1]`
+    conditioned on the live identified edge state `z_pair[i, j]` — enabling dead-time anti-windup,
+    RHP inverse-response cancellation, and integrating ramp arrest with ZERO hardcoded formulas.
+    Because `mv_ring` is driven by Layer-0 MV move embeddings, `warmup_prefix_state` populates the
+    exact 128-step pipe history in O(T) with zero Transformer FLOPs (`forward_seq == forward_step < 1e-4`).
+    """
+
+    def __init__(
+        self,
+        d: int = 384,
+        d_pair: int = 48,
+        lag_bins: Optional[tuple[tuple[int, int], ...]] = None,
+        max_lag: int = 128,
+        k_pipe: int = 8,
+    ) -> None:
+        super().__init__()
+        self.d = int(d)
+        self.d_pair = int(d_pair)
+        self.lag_bins = resolve_lag_bins(lag_bins, max_lag=max_lag)
+        self.n_bins = len(self.lag_bins)
+        self.max_lag = max(hi for _, hi in self.lag_bins)
+        self.k_pipe = int(k_pipe)
+        self.d_pipe = self.n_bins * self.k_pipe
+
+        self.mv_norm = RMSNorm(self.d)
+        self.mv_proj = nn.Linear(self.d, self.k_pipe, bias=False)
+
+        self.z_norm = RMSNorm(self.d_pair)
+        self.edge_kern = nn.Linear(self.d_pair, self.d_pipe, bias=False)
+        nn.init.normal_(self.edge_kern.weight, std=0.05)
+
+        self.out_proj = nn.Sequential(
+            nn.Linear(self.d_pipe, self.d),
+            RMSNorm(self.d),
+            nn.SiLU(),
+            nn.Linear(self.d, self.d),
+        )
+        nn.init.zeros_(self.out_proj[-1].weight)
+        nn.init.zeros_(self.out_proj[-1].bias)
+
+        lo_t = torch.tensor([a for a, _ in self.lag_bins], dtype=torch.long)
+        hi_t = torch.tensor([b for _, b in self.lag_bins], dtype=torch.long)
+        scale_t = torch.tensor([1.0 / math.sqrt(float(b - a + 1)) for a, b in self.lag_bins], dtype=torch.float32)
+        self.register_buffer("_lo_t", lo_t, persistent=False)
+        self.register_buffer("_hi_t", hi_t, persistent=False)
+        self.register_buffer("_scale_t", scale_t, persistent=False)
+        self.register_buffer("_ar_lags", torch.arange(1, self.max_lag + 1, dtype=torch.long), persistent=False)
+        self.register_buffer("_bin_mat", _build_bin_matrix(self.lag_bins, self.max_lag, mode="sqrt_sum"), persistent=False)
+
+    def _extract_prefix(self, cache: PipeRingCache) -> torch.Tensor:
+        W_p = self.max_lag + 1
+        offsets = torch.arange(self.max_lag, 0, -1, device=cache.mv_ring.device, dtype=torch.long)
+        slots = (cache.ptr - offsets) % W_p
+        pref = cache.mv_ring.index_select(2, slots).permute(0, 2, 1, 3)  # (B, max_lag, nmv, k_pipe)
+        valid = (offsets <= cache.filled).to(pref.dtype)[None, :, None, None]
+        return pref * valid
+
+    def encode_bins_seq(
+        self,
+        x_mv_raw: torch.Tensor,
+        mm: torch.Tensor,
+        *,
+        pipe_state0: Optional[PipeRingCache] = None,
+        need_bins: bool = True,
+    ) -> tuple[Optional[torch.Tensor], PipeRingCache]:
+        B, T, nmv, _ = x_mv_raw.shape
+        m = torch.tanh(self.mv_proj(self.mv_norm(x_mv_raw))) * mm[..., None]  # (B, T, nmv, k_pipe)
+        if pipe_state0 is not None:
+            pref = self._extract_prefix(pipe_state0).to(device=m.device, dtype=m.dtype)
+            prev_filled = pipe_state0.filled
+        else:
+            pref = m.new_zeros(B, self.max_lag, nmv, self.k_pipe)
+            prev_filled = 0
+        m_pad = torch.cat((pref, m), dim=1)
+        W_p = self.max_lag + 1
+        tail = m_pad[:, -self.max_lag :].permute(0, 2, 1, 3).contiguous()
+        ring = tail.new_zeros(B, nmv, W_p, self.k_pipe)
+        ring[:, :, : self.max_lag] = tail
+        end_cache = PipeRingCache(
+            mv_ring=ring.detach(),
+            ptr=self.max_lag % W_p,
+            filled=min(prev_filled + T, self.max_lag),
+        )
+        if not need_bins:
+            return None, end_cache
+        m_bins = _aggregate_bins_seq(m_pad, T, self.max_lag, self._lo_t, self._hi_t, self._scale_t)  # (B, T, nmv, n_bins, k_pipe)
+        return m_bins.reshape(B, T, nmv, self.d_pipe), end_cache
+
+    def encode_bins_step(
+        self,
+        x_mv_raw: torch.Tensor,
+        mm: torch.Tensor,
+        cache: Optional[PipeRingCache],
+    ) -> tuple[torch.Tensor, PipeRingCache]:
+        B, _, nmv, _ = x_mv_raw.shape
+        W_p = self.max_lag + 1
+        if cache is None:
+            cache = PipeRingCache(
+                mv_ring=x_mv_raw.new_zeros(B, nmv, W_p, self.k_pipe),
+                ptr=0,
+                filled=0,
+            )
+        m_cur = torch.tanh(self.mv_proj(self.mv_norm(x_mv_raw[:, 0]))) * mm[:, 0, :, None]
+        m_bins = _aggregate_bins_step(cache.mv_ring, cache.ptr, cache.filled, self.max_lag, self._ar_lags, self._bin_mat)
+        cache.mv_ring[:, :, cache.ptr] = m_cur
+        cache.ptr = (cache.ptr + 1) % W_p
+        cache.filled = min(cache.filled + 1, self.max_lag)
+        return m_bins.reshape(B, 1, nmv, self.d_pipe), cache
+
+    def inject_cv(
+        self,
+        z_pair: torch.Tensor,
+        m_bins_flat: torch.Tensor,
+        cm: torch.Tensor,
+        mm: torch.Tensor,
+    ) -> torch.Tensor:
+        """Edge-conditioned temporal convolution `(z_pair, m_bins_flat)` -> `delta_h_cv (B, T, ncv, d)`."""
+        dt = z_pair.dtype
+        pm = (cm[..., :, None] * mm[..., None, :]).to(dt)[..., None]
+        w_kern = self.edge_kern(self.z_norm(z_pair)).to(dt) * pm  # (B, T, ncv, nmv, d_pipe)
+        pipe_raw = torch.einsum("btijd,btjd->btid", w_kern, m_bins_flat.to(dt))
+        return self.out_proj(symlog(pipe_raw.float()).to(dt)) * cm[..., None]
+
+class LatentMPCPlannerM2(nn.Module):
+    """Deployable `R`-iteration pure-neural forward-impact + constraint-negotiation action refiner.
+
+    Runs inside `AIOM2Net` at both training and deployment (<0.5ms, zero formulas, zero simulator):
+      - Iteration `r`: takes proposed action `a^{(r)} = tanh(mu^{(r)})`, propagates its impact
+        across `z_pair` to predict updated future CV states `h_cv^{(r+1)}`, pools edge-attentive
+        constraint feedback + plant-wide max/mean CV alarm back to MVs, and refines `mu^{(r+1)}`.
+    """
+
+    def __init__(self, d: int = 384, d_pair: int = 48, n_iters: int = 3) -> None:
+        super().__init__()
+        self.d = int(d)
+        self.d_pair = int(d_pair)
+        self.n_iters = max(1, int(n_iters))
+        self.att_heads = 4 if (self.d_pair % 4 == 0) else 1
+
+        self.mu_init = nn.Sequential(nn.Linear(d, d // 2), nn.SiLU(), nn.Linear(d // 2, 1))
+        nn.init.normal_(self.mu_init[-1].weight, std=0.02)
+        nn.init.zeros_(self.mu_init[-1].bias)
+
+        self.mv_norm1 = nn.ModuleList([RMSNorm(d) for _ in range(self.n_iters)])
+        self.cv_norm1 = nn.ModuleList([RMSNorm(d) for _ in range(self.n_iters)])
+        self.cv_norm2 = nn.ModuleList([RMSNorm(d) for _ in range(self.n_iters)])
+        self.mv_norm2 = nn.ModuleList([RMSNorm(d) for _ in range(self.n_iters)])
+
+        self.act_enc = nn.ModuleList(
+            [nn.Sequential(nn.Linear(d + 1, d_pair), nn.SiLU(), nn.Linear(d_pair, d_pair)) for _ in range(self.n_iters)]
+        )
+        self.edge_fwd = nn.ModuleList([nn.Linear(d_pair, d_pair, bias=False) for _ in range(self.n_iters)])
+        self.cv_fwd = nn.ModuleList(
+            [nn.Sequential(nn.Linear(d + d_pair, d), RMSNorm(d), nn.SiLU(), nn.Linear(d, d)) for _ in range(self.n_iters)]
+        )
+        self.cv_val = nn.ModuleList([nn.Linear(d, d_pair, bias=False) for _ in range(self.n_iters)])
+        self.att_e = nn.ModuleList([nn.Linear(d_pair, self.att_heads, bias=False) for _ in range(self.n_iters)])
+        self.att_c = nn.ModuleList([nn.Linear(d, self.att_heads, bias=False) for _ in range(self.n_iters)])
+        self.alarm_proj = nn.ModuleList(
+            [nn.Sequential(nn.Linear(2 * d, d_pair), nn.SiLU(), nn.Linear(d_pair, d_pair)) for _ in range(self.n_iters)]
+        )
+        self.mv_ref = nn.ModuleList(
+            [nn.Sequential(nn.Linear(d + 2 * d_pair + 1, d), RMSNorm(d), nn.SiLU(), nn.Linear(d, d)) for _ in range(self.n_iters)]
+        )
+        self.delta_mu = nn.ModuleList(
+            [nn.Sequential(nn.Linear(d, d // 2), nn.SiLU(), nn.Linear(d // 2, 1)) for _ in range(self.n_iters)]
+        )
+
+        for r in range(self.n_iters):
+            nn.init.normal_(self.cv_fwd[r][-1].weight, std=0.02)
+            nn.init.zeros_(self.cv_fwd[r][-1].bias)
+            nn.init.normal_(self.mv_ref[r][-1].weight, std=0.02)
+            nn.init.zeros_(self.mv_ref[r][-1].bias)
+            nn.init.zeros_(self.att_e[r].weight)
+            nn.init.zeros_(self.att_c[r].weight)
+            nn.init.zeros_(self.delta_mu[r][-1].weight)
+            nn.init.zeros_(self.delta_mu[r][-1].bias)
+
+        # Dual precision + local/plant-wide safety amplitude brake + exploration log_std
+        self.mu_fine = nn.Sequential(nn.Linear(d, d // 2), nn.SiLU(), nn.Linear(d // 2, 1))
+        self.mu_gate = nn.Sequential(nn.Linear(d, d // 2), nn.SiLU(), nn.Linear(d // 2, 1))
+        self.plant_gate = nn.Sequential(nn.Linear(2 * d, d // 2), nn.SiLU(), nn.Linear(d // 2, 1))
+        self.log_std_head = nn.Sequential(nn.Linear(d, d // 2), nn.SiLU(), nn.Linear(d // 2, 1))
+        for head in (self.mu_fine, self.mu_gate, self.plant_gate):
+            nn.init.zeros_(head[-1].weight)
+            nn.init.zeros_(head[-1].bias)
+        nn.init.zeros_(self.log_std_head[-1].weight)
+        nn.init.constant_(self.log_std_head[-1].bias, -2.1)
+
+    def _plant_pool(self, h_cv: torch.Tensor, cv_mask: torch.Tensor) -> torch.Tensor:
+        cm_ok = (cv_mask > 0.5)[..., None]
+        has_cv = (cv_mask.sum(dim=-1, keepdim=True) > 0.5).to(h_cv.dtype)
+        cv_max = h_cv.masked_fill(~cm_ok, -1e4).amax(dim=-2) * has_cv
+        cv_mean = (h_cv * cv_mask[..., None]).sum(dim=-2) / cv_mask.sum(dim=-1, keepdim=True).clamp_min(1.0)
+        return torch.cat((cv_max, cv_mean), dim=-1)  # (..., 2*d)
+
+    def forward(
+        self,
+        h_cv: torch.Tensor,
+        h_mv: torch.Tensor,
+        z_pair: torch.Tensor,
+        cv_mask: torch.Tensor,
+        mv_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, list[torch.Tensor]]:
+        # Shapes: h_cv (..., ncv, d), h_mv (..., nmv, d), z_pair (..., ncv, nmv, d_pair)
+        nmv = h_mv.shape[-2]
+        H = self.att_heads
+        dh_p = self.d_pair // H
+        pm = (cv_mask[..., :, None] * mv_mask[..., None, :])[..., None].to(z_pair.dtype)
+        cm_ok = (cv_mask > 0.5)[..., :, None, None]
+
+        mu = self.mu_init(h_mv)[..., 0] * mv_mask
+        mus: list[torch.Tensor] = [mu]
+
+        for r in range(self.n_iters):
+            a_r = torch.tanh(mu) * mv_mask  # (..., nmv)
+            # 1. Pure-neural forward impact: MV proposed move -> CV latent future state
+            mv_n1 = self.mv_norm1[r](h_mv)
+            mv_act = self.act_enc[r](torch.cat((mv_n1, a_r[..., None]), dim=-1)) * mv_mask[..., None]
+            ew = torch.tanh(self.edge_fwd[r](z_pair)) * pm
+            imp_cv = symlog(torch.einsum("...ijd,...jd->...id", ew.float(), mv_act.float())).to(h_cv.dtype)
+            h_cv = h_cv + self.cv_fwd[r](torch.cat((self.cv_norm1[r](h_cv), imp_cv), dim=-1)) * cv_mask[..., None]
+
+            # 2. Edge-attentive constraint feedback + plant-wide alarm -> MV action refinement
+            cv_n2 = self.cv_norm2[r](h_cv)
+            cv_v = self.cv_val[r](cv_n2) * cv_mask[..., None]
+            e_c2m = self.att_e[r](z_pair) + self.att_c[r](cv_n2).unsqueeze(-2)
+            w_c2m = torch.softmax(e_c2m.float().masked_fill(~cm_ok, -1e4), dim=-3).to(z_pair.dtype) * cv_mask[..., :, None, None]
+            zp_w = (z_pair.reshape(*z_pair.shape[:-1], H, dh_p) * w_c2m.unsqueeze(-1)).reshape_as(z_pair)
+            fb_mv = torch.einsum("...ijd,...id->...jd", zp_w, cv_v)
+
+            alarm = self.alarm_proj[r](self._plant_pool(h_cv, cv_mask)).unsqueeze(-2).expand(*h_mv.shape[:-1], self.d_pair)
+            mv_in = torch.cat((self.mv_norm2[r](h_mv), fb_mv, alarm, a_r[..., None]), dim=-1)
+            h_mv = h_mv + self.mv_ref[r](mv_in) * mv_mask[..., None]
+            mu = (mu + self.delta_mu[r](h_mv)[..., 0]) * mv_mask
+            mus.append(mu)
+
+        p_logit = self.plant_gate(self._plant_pool(h_cv, cv_mask))  # (..., 1)
+        # Floor safety brake at 0.25x (allows 4x braking on RHP/boiler while preventing zero-gradient collapse!)
+        damp = 0.25 + 1.75 * torch.sigmoid(self.mu_gate(h_mv)[..., 0] + p_logit)
+        mu_final = damp * (mu + 0.15 * torch.tanh(self.mu_fine(h_mv)[..., 0])) * mv_mask
+        log_std = self.log_std_head(h_mv)[..., 0].clamp(LOG_STD_MIN, LOG_STD_MAX) * mv_mask + (-2.1) * (1.0 - mv_mask)
+        return mu_final, log_std, h_cv, h_mv, mus
+
+@dataclass
+class PolicyStateM2:
+    gru_h: torch.Tensor                  # (2, B*N, d)
+    ms_ema: CascadedEMACache             # (e1, e2)
+    pair0: Optional[GaplessPairCache]
+    pair_mid: Optional[GaplessPairCache]
+    pipe: Optional[PipeRingCache]
+    gram_ema: Optional[torch.Tensor]     # (B, nmv, nmv, c_gram)
+    layers: list[LayerCacheV3]
+    step: int
+
+class AIOM2Net(nn.Module):
+    """AIO M.2 (`OmniPlan`) standalone pure-neural Universal APC policy (zero formulas at deploy).
+
+    Canonical named configurations (following `AIO M.<ver>.<params>.<feature>`):
+      - `AIO M.2.28M.OmniPlan`: `d=384, n_layers=10, n_heads=8, d_pair=48, n_plan_iters=3` (RTX 4090 16GB)
+      - `AIO M.2.52M.OmniPlan`: `d=448, n_layers=12, n_heads=8, d_pair=64, n_plan_iters=3` (RTX 5090 24GB)
+    """
+
+    def __init__(
+        self,
+        d: int = 384,
+        n_layers: int = 10,
+        n_heads: int = 8,
+        d_pair: int = 48,
+        n_plan_iters: int = 3,
+        window: int = 256,
+        lags: tuple[int, ...] = DEFAULT_LAGS_V3,
+        lag_bins: Optional[tuple[tuple[int, int], ...]] = None,
+        max_lag: Optional[int] = None,
+    ) -> None:
+        super().__init__()
+        self.d = int(d)
+        self.n_layers = int(n_layers)
+        self.n_heads = int(n_heads)
+        self.d_pair = int(d_pair)
+        self.n_plan_iters = int(n_plan_iters)
+        self.window = int(window)
+        self.lags = tuple(int(x) for x in lags)
+        eff_max_lag = int(max_lag) if max_lag is not None else max(self.lags)
+        self.lag_bins = resolve_lag_bins(lag_bins, max_lag=eff_max_lag)
+        self.max_lag = max(hi for _, hi in self.lag_bins)
+
+        self.stage1 = max(1, self.n_layers // 3)
+        self.stage2 = max(self.stage1 + 1, (2 * self.n_layers) // 3) if self.n_layers >= 4 else -1
+
+        self.cv_enc = nn.Sequential(nn.Linear(CF_M2, d), nn.SiLU(), nn.Linear(d, d))
+        self.mv_enc = nn.Sequential(nn.Linear(MF_M2, d), nn.SiLU(), nn.Linear(d, d))
+        self.type_emb = nn.Parameter(torch.randn(2, d) * 0.02)
+
+        # Dual infinite-horizon pure-neural memory: 2-layer GRU + 2-stage cascaded velocity/accel EMA
+        self.gru_norm = RMSNorm(d)
+        self.gru = nn.GRU(d, d, num_layers=2, batch_first=True)
+        self.gru_out = nn.Linear(d, d, bias=False)
+        nn.init.normal_(self.gru_out.weight, std=0.02)
+        self.ms_mem = CascadedMultiScaleMemoryM2(d)
+
+        # Multi-stage gapless 15-bin pair memory + MV-Gram + Pairformer axial + in-flight pipeline conv
+        self.pair_mem0 = GaplessLagPairMemoryM2(
+            d=d, d_pair=d_pair, lag_bins=self.lag_bins, max_lag=self.max_lag, residual_mode=False, fast_gamma=0.88, slow_gamma=0.985
+        )
+        self.mv_gram = NeuralMVGramV3(d=d, d_gram=16, k_gram=8)
+        self.pair_axial0 = AxialPairMixV3(d_pair=d_pair, d_gram=16)
+
+        self.pair_refiner0 = PairRefinerV3(d=d, d_pair=d_pair)
+        self.pair_mem_mid = GaplessLagPairMemoryM2(
+            d=d, d_pair=d_pair, lag_bins=self.lag_bins, max_lag=self.max_lag, residual_mode=True, fast_gamma=0.86, slow_gamma=0.975
+        )
+        self.pair_axial1 = AxialPairMixV3(d_pair=d_pair, d_gram=16)
+        self.pipe_mem = NeuralPipelineMemoryM2(d=d, d_pair=d_pair, lag_bins=self.lag_bins, max_lag=self.max_lag, k_pipe=8)
+
+        self.pair_refiner1 = PairRefinerV3(d=d, d_pair=d_pair) if self.stage2 > 0 else None
+        self.pair_axial2 = AxialPairMixV3(d_pair=d_pair, d_gram=16) if self.stage2 > 0 else None
+
+        self.blocks = nn.ModuleList(
+            [SpatioTemporalBlockV3(d, n_heads, d_pair=d_pair, d_gram=16, window=window, lags=self.lags) for _ in range(self.n_layers)]
+        )
+        self.final_norm = RMSNorm(d)
+        self.planner = LatentMPCPlannerM2(d=d, d_pair=d_pair, n_iters=self.n_plan_iters)
+
+    @staticmethod
+    def _build_pair_sym(pairing: torch.Tensor) -> torch.Tensor:
+        lead = pairing.shape[:-2]
+        ncv, nmv = pairing.shape[-2], pairing.shape[-1]
+        N = ncv + nmv
+        ps = pairing.new_zeros(*lead, N, N)
+        ps[..., :ncv, ncv:] = pairing
+        ps[..., ncv:, :ncv] = pairing.transpose(-1, -2)
+        return ps
+
+    def _embed(
+        self,
+        cv_feat: torch.Tensor,
+        mv_feat: torch.Tensor,
+        cv_mask: torch.Tensor,
+        mv_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        hc = (self.cv_enc(cv_feat) + self.type_emb[0]) * cv_mask[..., None]
+        hm = (self.mv_enc(mv_feat) + self.type_emb[1]) * mv_mask[..., None]
+        x = torch.cat((hc, hm), dim=-2)
+        on = torch.cat((cv_mask, mv_mask), dim=-1)
+        return x, on, hm
+
+    @torch.no_grad()
+    def warmup_prefix_state(
+        self,
+        cv_feat: torch.Tensor,
+        mv_feat: torch.Tensor,
+        pairing: torch.Tensor,
+        cv_mask: torch.Tensor,
+        mv_mask: torch.Tensor,
+        *,
+        gru_h0: Optional[torch.Tensor] = None,
+        ms_ema0: Optional[CascadedEMACache] = None,
+        pair0_state0: Optional[GaplessPairCache] = None,
+        pipe_state0: Optional[PipeRingCache] = None,
+        gram_ema0: Optional[torch.Tensor] = None,
+        chunk_len: int = 128,
+    ) -> tuple[torch.Tensor, CascadedEMACache, GaplessPairCache, PipeRingCache, torch.Tensor]:
+        """Compute exact Layer-0 recurrent prefix states `(gru_hn, ms_end, pair0_end, pipe_end, gram_end)`
+        in chunks, skipping all Transformer blocks (~20x lower FLOPs/VRAM on 720-step prefixes)."""
+        B, T, ncv, _ = cv_feat.shape
+        nmv = mv_feat.shape[2]
+        N = ncv + nmv
+        assert T > 0
+        gh = gru_h0
+        ms = ms_ema0
+        p0 = pair0_state0
+        pp = pipe_state0
+        gr = gram_ema0
+        step_c = max(1, int(chunk_len))
+        for s0 in range(0, T, step_c):
+            s1 = min(s0 + step_c, T)
+            Lc = s1 - s0
+            x, on, hm_raw = self._embed(
+                cv_feat[:, s0:s1], mv_feat[:, s0:s1], cv_mask[:, s0:s1], mv_mask[:, s0:s1]
+            )
+            _, pp = self.pipe_mem.encode_bins_seq(hm_raw, mv_mask[:, s0:s1], pipe_state0=pp, need_bins=False)
+            xg = self.gru_norm(x).transpose(1, 2).reshape(B * N, Lc, self.d)
+            with torch.amp.autocast(device_type=x.device.type, enabled=False):
+                g_out, gh = self.gru(xg.float(), gh.float() if gh is not None else None)
+            g_out = g_out.to(x.dtype).reshape(B, N, Lc, self.d).transpose(1, 2)
+            ms_delta, ms = self.ms_mem.forward_seq(x, on, state0=ms)
+            assert ms_delta is not None
+            x = x + (self.gru_out(g_out) + ms_delta) * on[..., None]
+            _, _, _, p0 = self.pair_mem0.forward_seq(
+                x[:, :, :ncv], x[:, :, ncv:], pairing[:, s0:s1], cv_mask[:, s0:s1], mv_mask[:, s0:s1],
+                pair_state0=p0, need_output=False,
+            )
+            _, gr = self.mv_gram.forward_seq(x[:, :, ncv:], mv_mask[:, s0:s1], state0=gr, need_output=False)
+            if x.device.type == "cuda":
+                torch.cuda.synchronize(x.device)
+        assert gh is not None and ms is not None and p0 is not None and pp is not None and gr is not None
+        return gh, ms, p0, pp, gr
+
+    def forward_seq(
+        self,
+        cv_feat: torch.Tensor,
+        mv_feat: torch.Tensor,
+        pairing: torch.Tensor,
+        cv_mask: torch.Tensor,
+        mv_mask: torch.Tensor,
+        *,
+        gru_h0: Optional[torch.Tensor] = None,
+        ms_ema0: Optional[CascadedEMACache] = None,
+        pair0_state0: Optional[GaplessPairCache] = None,
+        pair_mid_state0: Optional[GaplessPairCache] = None,
+        pipe_state0: Optional[PipeRingCache] = None,
+        gram_ema0: Optional[torch.Tensor] = None,
+        t_offset: int = 0,
+        grad_ckpt: bool = False,
+        sync_layers: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, list[torch.Tensor]]:
+        """Full sequence forward -> `(mu, log_std, h_cv, h_mv, z_pair, mus_iter)`."""
+        B, T, ncv, _ = cv_feat.shape
+        nmv = mv_feat.shape[2]
+        N = ncv + nmv
+        x, on, hm_raw = self._embed(cv_feat, mv_feat, cv_mask, mv_mask)
+
+        # Gapless 15-bin MV pipe history from clean Layer-0 MV move embeddings (bit-exact with prefix warmup!)
+        m_bins_flat, _ = self.pipe_mem.encode_bins_seq(hm_raw, mv_mask, pipe_state0=pipe_state0, need_bins=True)
+        assert m_bins_flat is not None
+
+        xg = self.gru_norm(x).transpose(1, 2).reshape(B * N, T, self.d)
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            g_out, _ = self.gru(xg.float(), gru_h0.float() if gru_h0 is not None else None)
+        g_out = g_out.to(x.dtype).reshape(B, N, T, self.d).transpose(1, 2)
+        ms_delta, _ = self.ms_mem.forward_seq(x, on, state0=ms_ema0)
+        assert ms_delta is not None
+        x = x + (self.gru_out(g_out) + ms_delta) * on[..., None]
+
+        z_pair, d_cv, d_mv, _ = self.pair_mem0.forward_seq(
+            x[:, :, :ncv], x[:, :, ncv:], pairing, cv_mask, mv_mask, pair_state0=pair0_state0
+        )
+        assert z_pair is not None and d_cv is not None and d_mv is not None
+        z_gram, _ = self.mv_gram.forward_seq(x[:, :, ncv:], mv_mask, state0=gram_ema0)
+        z_pair = self.pair_axial0(z_pair, cv_mask, mv_mask, z_gram=z_gram)
+        x = x + torch.cat((d_cv, d_mv), dim=2)
+
+        pair_sym = self._build_pair_sym(pairing)
+        use_ckpt = bool(grad_ckpt) and torch.is_grad_enabled()
+        for li, blk in enumerate(self.blocks):
+            if li == self.stage1:
+                z_pair = self.pair_refiner0(x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask, mv_mask)
+                if use_ckpt and pair_mid_state0 is None:
+                    z_pair = torch.utils.checkpoint.checkpoint(
+                        lambda hc_, hm_, zp_, cm_, mm_: self.pair_mem_mid.forward_seq(hc_, hm_, zp_, cm_, mm_)[0],
+                        x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask, mv_mask, use_reentrant=False,
+                    )
+                else:
+                    z_pair_m, _, _, _ = self.pair_mem_mid.forward_seq(
+                        x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask, mv_mask, pair_state0=pair_mid_state0
+                    )
+                    assert z_pair_m is not None
+                    z_pair = z_pair_m
+                z_pair = self.pair_axial1(z_pair, cv_mask, mv_mask, z_gram=z_gram)
+                if use_ckpt:
+                    d_pipe = torch.utils.checkpoint.checkpoint(
+                        lambda zp_, mb_, cm_, mm_: self.pipe_mem.inject_cv(zp_, mb_, cm_, mm_),
+                        z_pair, m_bins_flat, cv_mask, mv_mask, use_reentrant=False,
+                    )
+                else:
+                    d_pipe = self.pipe_mem.inject_cv(z_pair, m_bins_flat, cv_mask, mv_mask)
+                x = torch.cat((x[:, :, :ncv] + d_pipe, x[:, :, ncv:]), dim=2)
+
+            if li == self.stage2 and self.pair_refiner1 is not None and self.pair_axial2 is not None:
+                z_pair = self.pair_refiner1(x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask, mv_mask)
+                z_pair = self.pair_axial2(z_pair, cv_mask, mv_mask, z_gram=z_gram)
+                if use_ckpt:
+                    d_pipe2 = torch.utils.checkpoint.checkpoint(
+                        lambda zp_, mb_, cm_, mm_: self.pipe_mem.inject_cv(zp_, mb_, cm_, mm_),
+                        z_pair, m_bins_flat, cv_mask, mv_mask, use_reentrant=False,
+                    )
+                else:
+                    d_pipe2 = self.pipe_mem.inject_cv(z_pair, m_bins_flat, cv_mask, mv_mask)
+                x = torch.cat((x[:, :, :ncv] + d_pipe2, x[:, :, ncv:]), dim=2)
+
+            if use_ckpt:
+                x = torch.utils.checkpoint.checkpoint(
+                    lambda x_, on_, ps_, zp_, zg_, b_=blk: b_.forward_seq(x_, on_, ps_, zp_, ncv, z_gram=zg_, t_offset=t_offset),
+                    x, on, pair_sym, z_pair, z_gram, use_reentrant=False,
+                )
+            else:
+                x = blk.forward_seq(x, on, pair_sym, z_pair, ncv, z_gram=z_gram, t_offset=t_offset)
+            if sync_layers and x.device.type == "cuda" and (li % 2 == 1):
+                torch.cuda.synchronize(x.device)
+                if x.requires_grad:
+                    x.register_hook(lambda g: (torch.cuda.synchronize(g.device), g)[1])
+
+        x = self.final_norm(x) * on[..., None]
+        mu, log_std, h_cv, h_mv, mus = self.planner(x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask, mv_mask)
+        return mu, log_std, h_cv, h_mv, z_pair, mus
+
+    def forward_step(
+        self,
+        cv_feat: torch.Tensor,
+        mv_feat: torch.Tensor,
+        pairing: torch.Tensor,
+        cv_mask: torch.Tensor,
+        mv_mask: torch.Tensor,
+        state: Optional[PolicyStateM2] = None,
+        *, _trace: list | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, PolicyStateM2]:
+        """Exact O(W) single-step forward -> `(mu, log_std, h_cv, h_mv, z_pair, new_state)`."""
+        B, ncv, _ = cv_feat.shape
+        nmv = mv_feat.shape[1]
+        N = ncv + nmv
+        x, on, hm_raw = self._embed(cv_feat[:, None], mv_feat[:, None], cv_mask[:, None], mv_mask[:, None])
+
+        if state is None:
+            gru_h0 = x.new_zeros(2, B * N, self.d, dtype=torch.float32)
+            ms0: Optional[CascadedEMACache] = None
+            p0_c: Optional[GaplessPairCache] = None
+            pmid_c: Optional[GaplessPairCache] = None
+            pipe_c: Optional[PipeRingCache] = None
+            gram0: Optional[torch.Tensor] = None
+            layer_caches: list[Optional[LayerCacheV3]] = [None] * self.n_layers
+            step = 0
+        else:
+            gru_h0 = state.gru_h
+            ms0 = state.ms_ema
+            p0_c = state.pair0
+            pmid_c = state.pair_mid
+            pipe_c = state.pipe
+            gram0 = state.gram_ema
+            layer_caches = list(state.layers)
+            step = state.step
+
+        m_bins_flat, pipe_next = self.pipe_mem.encode_bins_step(hm_raw, mv_mask[:, None], pipe_c)
+
+        xg = self.gru_norm(x).reshape(B * N, 1, self.d)
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            g_out, gru_hn = self.gru(xg.float(), gru_h0.float())
+        g_out = g_out.to(x.dtype).reshape(B, 1, N, self.d)
+        ms_delta, ms_next = self.ms_mem.forward_step(x, on, ms0)
+        x = x + (self.gru_out(g_out) + ms_delta) * on[..., None]
+
+        z_pair, d_cv, d_mv, p0_next = self.pair_mem0.forward_step(
+            x[:, :, :ncv], x[:, :, ncv:], pairing[:, None], cv_mask[:, None], mv_mask[:, None], p0_c
+        )
+        assert d_cv is not None and d_mv is not None
+        z_gram, gram_next = self.mv_gram.forward_step(x[:, :, ncv:], mv_mask[:, None], gram0)
+        z_pair = self.pair_axial0(z_pair, cv_mask[:, None], mv_mask[:, None], z_gram=z_gram)
+        x = x + torch.cat((d_cv, d_mv), dim=2)
+
+        pair_sym = self._build_pair_sym(pairing[:, None])
+        new_caches: list[LayerCacheV3] = []
+        pmid_next: Optional[GaplessPairCache] = pmid_c
+        for li, (blk, lc) in enumerate(zip(self.blocks, layer_caches)):
+            if li == self.stage1:
+                z_pair = self.pair_refiner0(x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask[:, None], mv_mask[:, None])
+                z_pair, _, _, pmid_next = self.pair_mem_mid.forward_step(
+                    x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask[:, None], mv_mask[:, None], pmid_c
+                )
+                z_pair = self.pair_axial1(z_pair, cv_mask[:, None], mv_mask[:, None], z_gram=z_gram)
+                d_pipe = self.pipe_mem.inject_cv(z_pair, m_bins_flat, cv_mask[:, None], mv_mask[:, None])
+                x = torch.cat((x[:, :, :ncv] + d_pipe, x[:, :, ncv:]), dim=2)
+            if li == self.stage2 and self.pair_refiner1 is not None and self.pair_axial2 is not None:
+                z_pair = self.pair_refiner1(x[:, :, :ncv], x[:, :, ncv:], z_pair, cv_mask[:, None], mv_mask[:, None])
+                z_pair = self.pair_axial2(z_pair, cv_mask[:, None], mv_mask[:, None], z_gram=z_gram)
+                d_pipe2 = self.pipe_mem.inject_cv(z_pair, m_bins_flat, cv_mask[:, None], mv_mask[:, None])
+                x = torch.cat((x[:, :, :ncv] + d_pipe2, x[:, :, ncv:]), dim=2)
+            x, nlc = blk.forward_step(x, on, pair_sym, z_pair, ncv, lc, step, z_gram=z_gram)
+            new_caches.append(nlc)
+
+        x = self.final_norm(x) * on[..., None]
+        mu, log_std, h_cv, h_mv, stages = self.planner(x[:, 0, :ncv], x[:, 0, ncv:], z_pair[:, 0], cv_mask, mv_mask)
+        if _trace is not None:
+            _trace.append((mu, log_std, h_cv, h_mv, stages))
+        return (
+            mu,
+            log_std,
+            h_cv,
+            h_mv,
+            z_pair[:, 0],
+            PolicyStateM2(
+                gru_h=gru_hn,
+                ms_ema=ms_next,
+                pair0=p0_next,
+                pair_mid=pmid_next,
+                pipe=pipe_next,
+                gram_ema=gram_next,
+                layers=new_caches,
+                step=step + 1,
+            ),
+        )
+
+    architecture = "aio_m2_omniplan"
+
+    def config(self) -> dict[str, Any]:
+        return {
+            "d": self.d,
+            "n_layers": self.n_layers,
+            "n_heads": self.n_heads,
+            "d_pair": self.d_pair,
+            "n_plan_iters": self.n_plan_iters,
+            "window": self.window,
+            "lags": list(self.lags),
+            "lag_bins": [list(b) for b in self.lag_bins],
+            "max_lag": self.max_lag,
+        }
+
+def _clean_state_dict_m2(sd: Mapping[str, Any]) -> dict[str, Any]:
+    return {k.replace("._orig_mod.", ".").removeprefix("_orig_mod."): v for k, v in sd.items()}

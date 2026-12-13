@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AIO Scope · HTTP / MQTT v1",
+  "description": "每条消息匹配一个同名消息类型。通道集合、单位、量程、身份关联、时效和变化量按站点配置与当前会话校验。",
+  "oneOf": [
+    {"$ref":"#/$defs/observation"},
+    {"$ref":"#/$defs/decision"},
+    {"$ref":"#/$defs/command"},
+    {"$ref":"#/$defs/ack"},
+    {"$ref":"#/$defs/control"},
+    {"$ref":"#/$defs/status"},
+    {"$ref":"#/$defs/event"}
+  ],
+  "$defs": {
+    "name": {"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
+    "session": {"type":"string","pattern":"^[0-9a-f]{32}$"},
+    "command_id": {"type":"string","pattern":"^[0-9a-f]{32}-(0|[1-9][0-9]{0,15})$"},
+    "digest": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+    "ms": {"type":"integer","minimum":1,"maximum":9007199254740991},
+    "seq": {"type":"integer","minimum":0,"maximum":9007199254740991},
+    "num": {"type":"number","minimum":-1000000000000000,"maximum":1000000000000000},
+    "unit": {"type":"string","minLength":1,"maxLength":32},
+    "cv": {
+      "type": "object",
+      "properties": {
+        "value": {"anyOf":[{"$ref":"#/$defs/num"},{"type":"null"}]},
+        "target": {"$ref":"#/$defs/num"},
+        "unit": {"$ref":"#/$defs/unit"},
+        "quality": {"enum":["good","bad","stale"]},
+        "age_ms": {"type":"integer","minimum":0,"maximum":86400000}
+      },
+      "required": ["value","target","unit","quality","age_ms"],
+      "additionalProperties": false,
+      "if": {"properties":{"quality":{"const":"good"}}},
+      "then": {"properties":{"value":{"$ref":"#/$defs/num"}}}
+    },
+    "mv": {
+      "type": "object",
+      "properties": {"value":{"$ref":"#/$defs/num"},"unit":{"$ref":"#/$defs/unit"},"quality":{"const":"good"}},
+      "required": ["value","unit","quality"],
+      "additionalProperties": false
+    },
+    "point": {
+      "type": "object",
+      "properties": {"value":{"$ref":"#/$defs/num"},"unit":{"$ref":"#/$defs/unit"}},
+      "required": ["value","unit"],
+      "additionalProperties": false
+    },
+    "setpoints": {
+      "type": "object",
+      "propertyNames": {"$ref":"#/$defs/name"},
+      "additionalProperties": {"$ref":"#/$defs/point"},
+      "minProperties": 1,
+      "maxProperties": 128
+    },
+    "observation": {
+      "type": "object",
+      "properties": {
+        "v": {"const":1},
+        "session": {"$ref":"#/$defs/session"},
+        "seq": {"$ref":"#/$defs/seq"},
+        "request_id": {"$ref":"#/$defs/name"},
+        "ts_ms": {"$ref":"#/$defs/ms"},
+        "mode": {"enum":["auto","manual","shadow","fallback"]},
+        "permit": {"type":"boolean"},
+        "cv": {
+          "type": "object",
+          "propertyNames": {"$ref":"#/$defs/name"},
+          "additionalProperties": {"$ref":"#/$defs/cv"},
+          "minProperties": 1,
+          "maxProperties": 256
+        },
+        "mv": {
+          "type": "object",
+          "propertyNames": {"$ref":"#/$defs/name"},
+          "additionalProperties": {"$ref":"#/$defs/mv"},
+          "minProperties": 1,
+          "maxProperties": 128
+        }
+      },
+      "required": ["v","session","seq","request_id","ts_ms","mode","permit","cv","mv"],
+      "additionalProperties": false
+    },
+    "decision": {
+      "type": "object",
+      "properties": {
+        "v": {"const":1},
+        "session": {"$ref":"#/$defs/session"},
+        "seq": {"$ref":"#/$defs/seq"},
+        "request_id": {"$ref":"#/$defs/name"},
+        "ts_ms": {"$ref":"#/$defs/ms"},
+        "source_ms": {"$ref":"#/$defs/ms"},
+        "model": {"$ref":"#/$defs/digest"},
+        "move": {
+          "type": "object",
+          "propertyNames": {"$ref":"#/$defs/name"},
+          "additionalProperties": {"$ref":"#/$defs/num"},
+          "minProperties": 1,
+          "maxProperties": 128
+        },
+        "setpoints": {"$ref":"#/$defs/setpoints"}
+      },
+      "required": ["v","session","seq","request_id","ts_ms","source_ms","model","move","setpoints"],
+      "additionalProperties": false
+    },
+    "command": {
+      "type": "object",
+      "properties": {
+        "v": {"const":1},
+        "session": {"$ref":"#/$defs/session"},
+        "seq": {"$ref":"#/$defs/seq"},
+        "request_id": {"$ref":"#/$defs/name"},
+        "command_id": {"$ref":"#/$defs/command_id"},
+        "kind": {"const":"absolute"},
+        "issued_at_ms": {"$ref":"#/$defs/ms"},
+        "expires_at_ms": {"$ref":"#/$defs/ms"},
+        "setpoints": {"$ref":"#/$defs/setpoints"}
+      },
+      "required": ["v","session","seq","request_id","command_id","kind","issued_at_ms","expires_at_ms","setpoints"],
+      "additionalProperties": false
+    },
+    "ack": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "v": {"const":1},
+            "session": {"$ref":"#/$defs/session"},
+            "seq": {"$ref":"#/$defs/seq"},
+            "request_id": {"$ref":"#/$defs/name"},
+            "command_id": {"$ref":"#/$defs/command_id"},
+            "ts_ms": {"$ref":"#/$defs/ms"},
+            "status": {"const":"applied"},
+            "setpoints": {"$ref":"#/$defs/setpoints"}
+          },
+          "required": ["v","session","seq","request_id","command_id","ts_ms","status","setpoints"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "v": {"const":1},
+            "session": {"$ref":"#/$defs/session"},
+            "seq": {"$ref":"#/$defs/seq"},
+            "request_id": {"$ref":"#/$defs/name"},
+            "command_id": {"$ref":"#/$defs/command_id"},
+            "ts_ms": {"$ref":"#/$defs/ms"},
+            "status": {"const":"rejected"},
+            "reason": {"type":"string","minLength":1,"maxLength":128}
+          },
+          "required": ["v","session","seq","request_id","command_id","ts_ms","status","reason"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "control": {
+      "type": "object",
+      "properties": {"v":{"const":1},"session":{"$ref":"#/$defs/session"},"ts_ms":{"$ref":"#/$defs/ms"},"op":{"const":"disarm"}},
+      "required": ["v","session","ts_ms","op"],
+      "additionalProperties": false
+    },
+    "status": {
+      "type": "object",
+      "properties": {
+        "v": {"const":1},
+        "session": {"$ref":"#/$defs/session"},
+        "ts_ms": {"$ref":"#/$defs/ms"},
+        "online": {"type":"boolean"},
+        "armed": {"type":"boolean"},
+        "next_seq": {"$ref":"#/$defs/seq"},
+        "model": {"anyOf":[{"$ref":"#/$defs/digest"},{"type":"null"}]},
+        "profile": {"$ref":"#/$defs/digest"},
+        "environment": {"enum":["bench","field"]},
+        "period_ms": {"type":"integer","minimum":100,"maximum":3600000},
+        "pending": {"anyOf":[{"$ref":"#/$defs/command_id"},{"type":"null"}]}
+      },
+      "required": ["v","session","ts_ms","online","armed","next_seq","model","profile","environment","period_ms","pending"],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "v": {"const":1},
+        "session": {"$ref":"#/$defs/session"},
+        "ts_ms": {"$ref":"#/$defs/ms"},
+        "code": {"type":"string","minLength":1,"maxLength":48},
+        "next_seq": {"$ref":"#/$defs/seq"}
+      },
+      "required": ["v","session","ts_ms","code","next_seq"],
+      "additionalProperties": false
+    }
+  }
+}

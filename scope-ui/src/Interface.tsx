@@ -1,0 +1,461 @@
+import { useEffect, useRef, useState } from "react"
+import { ArrowLeft, ArrowRight, Check, Database, FileUp, Play, Save, X } from "lucide-react"
+import { AntTag, Button, Choice, Empty, Panel } from "./ui"
+import { Handoff, Credential, Directory, type Feed } from "./Handoff"
+import { PointTable } from "./PointTable"
+import { ConnectionForm } from "./ConnectionForm"
+import {
+  checkLink,
+  checkTable,
+  initial,
+  matches,
+  baseAddress,
+  type Draft,
+  payload,
+  type Reply,
+} from "./interfaceModel"
+import "./interface.css"
+
+const steps = ["连接方式", "点表与配对", "核对并启动"]
+
+function Wizard({
+  feed,
+  create,
+  cancel,
+  done,
+  back,
+}: {
+  feed: Feed
+  create: boolean
+  cancel: () => void
+  done: (result: Reply) => void
+  back: () => void
+}) {
+  const s = feed.info!.launcher!
+  const [draft, update] = useState(() => initial(create ? undefined : s.site))
+  const [step, go] = useState(0)
+  const [error, fail] = useState("")
+  const [test, plan] = useState<Reply>()
+  const [checked, check] = useState(false)
+  const [pending, wait] = useState(false)
+  const [model, select] = useState(s.job.model?.id ?? s.models[0]?.id ?? "")
+  const [weights, changeWeights] = useState(s.job.weights === "policy_ema" ? 1 : 0)
+  const [device, changeDevice] = useState(s.job.device === "cuda" ? 1 : 0)
+  const [mode, choose] = useState(s.models.length && !s.missing.length ? 0 : 1)
+  const [confirm, setConfirm] = useState(false)
+  const [revision, record] = useState("")
+  const [old, setOld] = useState(s.site?.id)
+  const picker = useRef<HTMLInputElement>(null)
+  const failure = useRef<HTMLParagraphElement>(null)
+  const live = ["loading", "starting", "ready", "running", "stopping"].includes(s.job.phase)
+  const moved = s.site?.id !== old
+  const changed = revision !== s.revision
+  const noModels = !s.models.length || !!s.missing.length
+  const current = s.models.find((x) => x.id === model)
+  const enabled = mode !== 0 || (!noModels && !!current)
+  const requiresConfirm = !!s.site || !draft.observe
+  function patch(value: Partial<Draft>) {
+    update((d) => {
+      const next = { ...d, ...value }
+      if (!matches(next, s.site)) next.keep = false
+      return next
+    })
+    fail("")
+    plan(undefined)
+    setConfirm(false)
+  }
+  function switchTo(i: number) {
+    go(i)
+    fail("")
+    check(false)
+    setConfirm(false)
+    window.scrollTo({ top: 0 })
+  }
+  function message(msg: string) {
+    fail(msg)
+    window.requestAnimationFrame(() =>
+      failure.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+    )
+  }
+  async function verify() {
+    const err = step === 0 ? checkLink(draft) : checkTable(draft)
+    check(true)
+    if (err) {
+      message(err)
+      return
+    }
+    if (step === 0) {
+      switchTo(1)
+      return
+    }
+    wait(true)
+    fail("")
+    try {
+      const r = await feed.configure({ profile: payload(draft), keep: draft.keep }, s.revision, true)
+      plan(r)
+      record(s.revision)
+      setOld(s.site?.id)
+      switchTo(2)
+    } catch (e) {
+      message((e as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
+  async function apply() {
+    if (!test || !enabled || live || changed || moved) return
+    wait(true)
+    fail("")
+    try {
+      const start =
+        mode === 2
+          ? null
+          : mode === 1
+            ? { mode: "acquire" }
+            : {
+                mode: "infer",
+                model,
+                device: device ? "cuda" : "cpu",
+                weights: weights ? "policy_ema" : "policy",
+              }
+      const r = await feed.configure({ profile: payload(draft), keep: draft.keep, start }, revision, false)
+      done(r)
+    } catch (e) {
+      message((e as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
+  async function upload(f: File) {
+    wait(true)
+    fail("")
+    try {
+      const r = await feed.launch(f)
+      if (r.id) {
+        select(r.id)
+        choose(0)
+      }
+    } catch {
+      message("导入失败。请使用可信的 .pt、.pth 或 .ckpt 文件，确认文件名未重复。")
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <>
+      <header className="row between wrap">
+        <div className="identity">
+          <div className="row wrap">
+            <h1>模型接口</h1>
+            <AntTag theme="default">{create ? "新建" : "编辑"}</AntTag>
+          </div>
+          <p className="context">选择协议、填写点表，启动后即可交付接入地址。</p>
+        </div>
+        {s.site && (
+          <Button icon={<X />} variant="outline" disabled={pending} onClick={cancel}>
+            取消编辑
+          </Button>
+        )}
+      </header>
+      <nav aria-label="接口配置步骤" className="setup-steps">
+        {steps.map((label, i) => (
+          <Button
+            key={label}
+            variant="ghost"
+            disabled={i > step || pending}
+            aria-current={i === step ? "step" : undefined}
+            onClick={() => switchTo(i)}
+          >
+            <span>{i < step ? <Check /> : i + 1}</span>
+            {label}
+          </Button>
+        ))}
+      </nav>
+      {live && (
+        <div className="row between wrap notice">
+          <p>
+            正在运行 {s.site?.site} / {s.site?.unit}。可以先填写草稿，发布前需停止当前服务。
+          </p>
+          <Button variant="outline" onClick={back}>
+            前往现场运行
+          </Button>
+        </div>
+      )}
+      {moved && (
+        <div className="row between wrap notice">
+          <p>其他操作已更换当前接口。请重新读取配置后编辑。</p>
+          <Button variant="outline" onClick={cancel}>
+            读取当前接口
+          </Button>
+        </div>
+      )}
+      <fieldset className="stack" disabled={pending}>
+        {step === 0 ? (
+          <ConnectionForm feed={feed} d={draft} patch={patch} checked={checked} />
+        ) : step === 1 ? (
+          <PointTable table={draft} change={patch} />
+        ) : (
+          test && (
+            <>
+              <Panel>
+                <div className="row between wrap">
+                  <h2>启动方式</h2>
+                  {s.importLimit > 0 && (
+                    <>
+                      <input
+                        hidden
+                        type="file"
+                        accept=".pt,.pth,.ckpt"
+                        ref={picker}
+                        aria-label="导入推理权重"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0]
+                          e.target.value = ""
+                          if (f) void upload(f)
+                        }}
+                      />
+                      <Button
+                        variant="outline"
+                        icon={<FileUp />}
+                        disabled={pending || live}
+                        onClick={() => picker.current?.click()}
+                      >
+                        导入可信权重
+                      </Button>
+                    </>
+                  )}
+                </div>
+                <div className="form-grid">
+                  <label className="form-field">
+                    <span>保存后</span>
+                    <Choice
+                      label="保存后"
+                      options={["加载模型并启动推理", "仅启动数采", "仅保存配置"]}
+                      index={mode}
+                      onChange={(i) => {
+                        choose(i)
+                        setConfirm(false)
+                      }}
+                    />
+                  </label>
+                  {mode === 0 && (
+                    <>
+                      <label className="form-field model-choice">
+                        <span>模型权重</span>
+                        <Choice
+                          label="选择推理权重"
+                          options={s.models.map(
+                            (m) => m.name + (m.source === "import" ? " · 已导入" : " · 本机"),
+                          )}
+                          index={s.models.findIndex((m) => m.id === model)}
+                          onChange={(i) => select(s.models[i].id)}
+                        />
+                      </label>
+                      <label className="form-field">
+                        <span>分支</span>
+                        <Choice
+                          label="权重分支"
+                          options={["主权重 · policy", "EMA · policy_ema"]}
+                          index={weights}
+                          onChange={changeWeights}
+                        />
+                      </label>
+                      <label className="form-field">
+                        <span>设备</span>
+                        <Choice
+                          label="推理设备"
+                          options={["CPU", "CUDA"]}
+                          index={device}
+                          onChange={changeDevice}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+                {!enabled ? (
+                  <p role="alert" className="bad">
+                    {s.missing.length
+                      ? "缺少模型依赖，请安装 " + s.missing.join("、")
+                      : "请选择或导入模型权重，也可以先启动数采。"}
+                  </p>
+                ) : (
+                  <p>
+                    {mode === 0
+                      ? "加载并校验模型，预热通过后开放接口。启动时只观察。"
+                      : mode === 1
+                        ? "启动接口并记录原始工程量，不加载模型、不生成建议或控制指令。"
+                        : "保留配置，不监听端口。之后可从现场运行页启动。"}
+                  </p>
+                )}
+                {draft.model && <small>已限定模型指纹 {draft.model}</small>}
+              </Panel>
+              <Panel>
+                <div className="row between wrap">
+                  <h2>
+                    {draft.site} / {draft.unit}
+                  </h2>
+                  <AntTag theme={draft.observe ? "default" : "warning"}>
+                    {draft.observe ? "仅观察，锁定下发" : "允许操作员手动启用"}
+                  </AntTag>
+                </div>
+                <div className="row context wrap">
+                  <span>{baseAddress(draft)}</span>
+                  <i />
+                  <span>
+                    {draft.cv.length} CV · {draft.mv.length} MV
+                  </span>
+                  <i />
+                  <span>周期 {draft.period} ms</span>
+                  <i />
+                  <span>输入时效 {draft.age} ms</span>
+                  <i />
+                  <span>指令有效期 {draft.ttl} ms</span>
+                  <i />
+                  <span>回执时限 {draft.timeout} ms</span>
+                </div>
+                <Directory profile={test.site} />
+                <details>
+                  <summary>核对模型通道顺序</summary>
+                  <div className="stack">
+                    <p>CV　{draft.cv.map((r) => r.id + " (" + r.unit + ")").join(" → ")}</p>
+                    <p>MV　{draft.mv.map((r) => r.id + " (" + r.unit + ")").join(" → ")}</p>
+                  </div>
+                </details>
+                <small>
+                  {draft.keep
+                    ? "沿用原有接入凭据。"
+                    : draft.kind === "external"
+                      ? "启动时将连接此 Broker，连接状态由运行页显示。"
+                      : "保存后请立即保管新凭据。旧地址或旧凭据可能失效。"}
+                </small>
+                {requiresConfirm && (
+                  <label className="row confirm-input">
+                    <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
+                    <span>
+                      {s.site ? "确认用此配置替换当前接口。" : ""}
+                      {!draft.observe ? "已核对点位、限幅和控制权限。" : ""}
+                    </span>
+                  </label>
+                )}
+              </Panel>
+            </>
+          )
+        )}
+      </fieldset>
+      {error && (
+        <p role="alert" className="bad" ref={failure}>
+          {error}
+        </p>
+      )}
+      {step === 2 && changed && !live && !moved && (
+        <p role="status" className="warn">
+          服务状态已更新，请重新校验。
+        </p>
+      )}
+      <div className="row between wrap setup-footer">
+        <span>
+          {step > 0 && (
+            <Button
+              variant="outline"
+              disabled={pending}
+              icon={<ArrowLeft />}
+              onClick={() => switchTo(step - 1)}
+            >
+              上一步
+            </Button>
+          )}
+        </span>
+        <div className="row wrap">
+          <small>第 {step + 1} 步，共 3 步</small>
+          {step < 2 || (changed && !live) ? (
+            <Button loading={pending} disabled={pending || moved} icon={<ArrowRight />} onClick={verify}>
+              {step === 0 ? "下一步，填写点表" : step === 1 ? "校验并预览" : "重新校验"}
+            </Button>
+          ) : (
+            <Button
+              loading={pending}
+              disabled={!enabled || live || pending || changed || moved || (requiresConfirm && !confirm)}
+              icon={mode === 2 ? <Save /> : mode === 1 ? <Database /> : <Play />}
+              onClick={apply}
+            >
+              {mode === 2 ? "保存配置" : mode === 1 ? "保存并启动数采" : "保存并启动推理"}
+            </Button>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
+
+export function Interface({ feed, back }: { feed: Feed; back: () => void }) {
+  const s = feed.info!.launcher!
+  const [editing, edit] = useState<"create" | "edit" | undefined>(
+    !s.site && s.siteEditable ? "create" : undefined,
+  )
+  const [result, done] = useState<Reply>()
+  const [secret, show] = useState(false)
+  const previous = useRef<string | undefined>(undefined)
+  const profile = result && previous.current === s.site?.id ? result.site : s.site
+  useEffect(() => {
+    if (!result || secret || previous.current === s.site?.id) return
+    if (result.site.id !== s.site?.id || !result.launchError) done(undefined)
+  }, [result, s.site?.id, secret])
+  return (
+    <div className="workspace stack launcher interface">
+      {editing ? (
+        <Wizard
+          feed={feed}
+          create={editing === "create"}
+          cancel={() => {
+            edit(undefined)
+            done(undefined)
+            window.scrollTo(0, 0)
+          }}
+          done={(r) => {
+            edit(undefined)
+            previous.current = s.site?.id
+            done(r)
+            show(!!r.credential)
+            window.scrollTo(0, 0)
+          }}
+          back={back}
+        />
+      ) : profile ? (
+        <Handoff
+          key={profile.id}
+          feed={feed}
+          p={profile}
+          edit={
+            s.siteEditable
+              ? (create) => {
+                  done(undefined)
+                  edit(create ? "create" : "edit")
+                  window.scrollTo(0, 0)
+                }
+              : undefined
+          }
+          back={back}
+        />
+      ) : (
+        <Empty
+          title="配置由推理机管理"
+          detail={s.siteError || "请使用 --interface-config 指定本机配置，或启用工作台配置权限。"}
+        />
+      )}
+      {result?.launchError && !secret && (
+        <p role="alert" className="bad">
+          {result.launchError}
+        </p>
+      )}
+      {result?.credential && secret && (
+        <Credential
+          result={result}
+          close={() => {
+            show(false)
+            done({ ...result, credential: undefined })
+          }}
+        />
+      )}
+    </div>
+  )
+}

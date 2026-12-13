@@ -1,0 +1,265 @@
+/* All color, type and control tokens are generated from Tier0. */
+.interface .form-grid,
+.interface .method-picker,
+.interface .setup-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ds-stack);
+}
+.interface .form-grid:empty {
+  display: none;
+}
+.interface .model-choice {
+  grid-column: span 2;
+}
+.interface .form-field,
+.interface .edit-points label,
+.interface .connection-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-stack-tight);
+  min-width: 0;
+  font: var(--ds-label);
+}
+.interface .form-field input,
+.interface .form-field [role="combobox"],
+.interface .edit-points input,
+.interface .edit-points [role="combobox"] {
+  width: 100%;
+  min-width: 0;
+}
+.interface small,
+.interface p {
+  overflow-wrap: anywhere;
+}
+.interface small:not(.bad) {
+  color: var(--muted-foreground);
+  font: var(--ds-caption);
+}
+.interface .setup-steps {
+  border-block: 1px solid var(--border);
+  padding-block: var(--ds-space-2);
+}
+.interface .setup-steps button {
+  justify-content: flex-start;
+  white-space: normal;
+}
+.interface .setup-steps button[aria-current="step"] {
+  background: var(--accent);
+}
+.interface .setup-steps button span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-6);
+  height: var(--ds-space-6);
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--border);
+  font: var(--ds-label);
+}
+.interface .setup-steps [aria-current="step"] span {
+  background: var(--foreground);
+  color: var(--background);
+}
+.interface .method {
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-direction: column;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+  padding: var(--ds-stack);
+  gap: var(--ds-space-2);
+}
+.interface .method .row > svg:nth-child(3) {
+  margin-left: auto;
+}
+.interface .method[aria-pressed="true"],
+.interface .pair[aria-pressed="true"] {
+  border-color: var(--foreground);
+  background: var(--accent);
+}
+.interface .method b {
+  font: var(--ds-label);
+}
+.interface .method small {
+  white-space: normal;
+}
+.interface .connection-preview,
+.interface .notice,
+.interface .wire-example {
+  background: var(--muted);
+  border-radius: var(--ds-radius-md);
+  padding: var(--ds-space-3) var(--ds-space-4);
+}
+.interface .connection-preview code,
+.interface .wire-example,
+.interface .mqtt-topic code,
+.code-area {
+  font: var(--ds-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.interface .wire-example,
+.code-area {
+  max-height: var(--ds-shell-sidebar-mobile);
+  overflow: auto;
+}
+.interface .mqtt-topic {
+  min-width: 0;
+  max-width: 100%;
+}
+.interface .mqtt-topic code {
+  user-select: all;
+}
+.interface .directory {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.interface .directory-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(11rem, auto) minmax(0, 1fr) minmax(8rem, auto);
+  gap: var(--ds-stack);
+  border-top: 1px solid var(--border);
+  padding-block: var(--ds-space-2);
+}
+.interface .directory-row small {
+  text-align: right;
+}
+.interface .directory-row .row > svg,
+.interface .row > svg {
+  width: var(--ds-icon-sm);
+  height: var(--ds-icon-sm);
+  flex: none;
+}
+.interface .directory-row .mqtt-topic {
+  justify-content: space-between;
+}
+.interface .setup-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  border-top: 1px solid var(--border);
+  background: var(--background);
+  padding-block: var(--ds-space-4);
+}
+.interface summary {
+  cursor: pointer;
+  font: var(--ds-label);
+  padding-block: var(--ds-space-2);
+}
+.interface .confirm-input {
+  cursor: pointer;
+}
+.interface .confirm-input input {
+  accent-color: var(--foreground);
+  width: var(--ds-icon-sm);
+  height: var(--ds-icon-sm);
+}
+.interface .edit-points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+}
+.interface .edit-line,
+.interface .edit-head {
+  display: grid;
+  align-items: center;
+  gap: var(--ds-space-2);
+  grid-template-columns:
+    minmax(0, 1.5fr) minmax(0, 0.8fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.25fr) repeat(2, minmax(0, 1fr))
+    var(--ds-space-8);
+}
+.interface .mv .edit-line,
+.interface .mv .edit-head {
+  grid-template-columns:
+    minmax(0, 1.5fr) minmax(0, 0.8fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.5fr) minmax(0, 1.2fr)
+    var(--ds-space-8);
+}
+.interface .edit-head {
+  font: var(--ds-label);
+}
+.interface .edit-points label > span {
+  display: none;
+}
+.interface fieldset {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+}
+.interface input {
+  scroll-margin-block: var(--ds-space-16);
+}
+@container (max-width: 850px) {
+  .interface .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .interface .method-picker {
+    gap: var(--ds-space-2);
+  }
+  .interface .method {
+    padding: var(--ds-space-3);
+  }
+  .interface .edit-head {
+    display: none;
+  }
+  .interface .edit-line,
+  .interface .mv .edit-line {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: end;
+  }
+  .interface .edit-line + .edit-line {
+    border-top: 1px solid var(--border);
+    padding-top: var(--ds-space-3);
+  }
+  .interface .edit-points label > span {
+    display: block;
+  }
+  .interface .directory-row {
+    grid-template-columns: 1fr auto;
+    gap: var(--ds-space-1);
+  }
+  .interface .directory-row .mqtt-topic {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+}
+@container (max-width: 600px) {
+  .interface .form-grid,
+  .interface .method-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .interface .model-choice {
+    grid-column: auto;
+  }
+  .interface .edit-line,
+  .interface .mv .edit-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .interface .setup-steps {
+    gap: var(--ds-space-1);
+  }
+  .interface .setup-steps button {
+    height: auto;
+    font: var(--ds-caption);
+    gap: var(--ds-space-1);
+    padding-inline: var(--ds-space-1);
+    flex-direction: column;
+    justify-content: center;
+  }
+  .interface .setup-footer small {
+    display: none;
+  }
+  .interface .directory-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .interface .directory-row small {
+    text-align: left;
+  }
+  .interface .directory-row > .row {
+    flex-wrap: wrap;
+  }
+}

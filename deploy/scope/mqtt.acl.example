@@ -1,0 +1,16 @@
+user scope-unit-01
+topic read aio/v1/example/unit-01/observation
+topic read aio/v1/example/unit-01/ack
+topic read aio/v1/example/unit-01/control
+topic write aio/v1/example/unit-01/decision
+# topic write aio/v1/example/unit-01/command
+topic write aio/v1/example/unit-01/status
+topic write aio/v1/example/unit-01/event
+user executor-unit-01
+topic read aio/v1/example/unit-01/decision
+# topic read aio/v1/example/unit-01/command
+topic read aio/v1/example/unit-01/status
+topic read aio/v1/example/unit-01/event
+topic write aio/v1/example/unit-01/observation
+topic write aio/v1/example/unit-01/ack
+topic write aio/v1/example/unit-01/control

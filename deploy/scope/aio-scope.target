@@ -1,0 +1,6 @@
+[Unit]
+Description=AIO Scope
+Wants=aio-scope-collect.service aio-scope-view.service
+
+[Install]
+WantedBy=multi-user.target

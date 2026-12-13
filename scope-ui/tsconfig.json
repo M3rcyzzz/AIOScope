@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "paths": {
+      "@tier0/ui/*": ["./build/ui/components/ui/*"],
+      "@tier0/components/*": ["./build/ui/components/*"],
+      "@tier0/hooks": ["./build/hooks/src/use-mobile.ts"],
+      "@tier0/utils": ["./build/utils/src/shadcn.ts"],
+      "next-intl": ["./src/translate.ts"]
+    }
+  },
+  "include": ["src"]
+}

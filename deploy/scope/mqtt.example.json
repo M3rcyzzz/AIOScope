@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "site": "example",
+  "unit": "unit-01",
+  "environment": "field",
+  "transport": "mqtt",
+  "managed": false,
+  "origin": "live",
+  "prefix": "aio/v1",
+  "delivery": "observe",
+  "broker": {
+    "host": "broker.example.invalid",
+    "port": 8883,
+    "tls": true,
+    "username": "scope-unit-01",
+    "password_file": "/etc/aio-scope/mqtt.password",
+    "ca_file": "/etc/aio-scope/ca.pem"
+  },
+  "period_ms": 2000,
+  "max_age_ms": 1200,
+  "command_ttl_ms": 1000,
+  "ack_timeout_ms": 1700,
+  "cv": [
+    {"id": "LT101", "unit": "%", "role": "track", "min": 5, "max": 95, "scale": 2, "priority": 1},
+    {"id": "TT101", "unit": "°C", "role": "track", "min": 20, "max": 80, "scale": 1, "priority": 1}
+  ],
+  "mv": [
+    {"id": "FV101", "unit": "%", "min": 10, "max": 90, "slew": 2},
+    {"id": "FV102", "unit": "m³/h", "min": 0, "max": 20, "slew": 0.5}
+  ],
+  "pairing": [[1, 0], [0, 1]],
+  "gain_sign": [1, 1]
+}
