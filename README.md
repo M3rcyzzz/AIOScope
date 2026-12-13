@@ -2,7 +2,7 @@
 
 在 Ubuntu 推理机上加载 AIO M2 / M3，接收工程量观测、生成控制建议，记录从采样到执行回执的全过程。操作员在浏览器中配置点表、模型和接入方式。现场接入端通过独立的 HTTP 或 MQTT 接口与 Scope 通信。Scope 不扫描现场设备，不安装 DCS 驱动。
 
-**[下载部署包](https://github.com/M3rcyzzz/AIOScope/releases/latest)** · [Ubuntu 安装和回退](deploy/scope/README.md) · [工作台和数据导出](docs/scope.zh-CN.md) · [接入端协议](docs/mqtt.zh-CN.md) · [已有推理服务接入](docs/flight.zh-CN.md)
+**[下载部署包](https://github.com/M3rcyzzz/AIOScope/releases/latest)** · [Ubuntu 安装和回退](deploy/scope/README.md) · [部署前复测](docs/acceptance.zh-CN.md) · [工作台和数据导出](docs/scope.zh-CN.md) · [接入端协议](docs/mqtt.zh-CN.md) · [已有推理服务接入](docs/flight.zh-CN.md)
 
 ## 首次启动
 
