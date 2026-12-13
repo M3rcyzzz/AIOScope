@@ -43,9 +43,11 @@ function label(f: Frame) {
   if (manual(t)) return "手动操作"
   if (divergent(f)) return "执行有差异"
   if (adjusted(f)) return "服务已调整"
-  if (!t.applied) return "无执行回执"
+  if (poor(t.context)) return "质量异常"
+  if (!t.sent && !t.applied) return t.context.mode === "shadow" ? "仅建议" : "无发送记录"
+  if (!t.applied) return "未见执行回执"
   if (!t.sent) return "无发送记录"
-  if ([t.context, t.applied.context, t.sent.context].some(poor)) return "质量异常"
+  if ([t.applied.context, t.sent.context].some(poor)) return "质量异常"
   if ([t.sent, t.applied].some((r) => r.moves?.includes(null))) return "含无效值"
   return "三者一致"
 }
@@ -53,7 +55,11 @@ function label(f: Frame) {
 function TraceStatus({ f }: { f: Frame }) {
   const text = label(f)
   const theme =
-    text === "三者一致" ? "default" : text === "回执不匹配" || text === "含无效值" ? "error" : "warning"
+    text === "三者一致" || text === "仅建议" || text === "无发送记录"
+      ? "default"
+      : text === "回执不匹配" || text === "含无效值"
+        ? "error"
+        : "warning"
   return <AntTag theme={theme}>{text}</AntTag>
 }
 
@@ -111,6 +117,7 @@ export function Decision({ frames, f, jump, open }: Props) {
       </Panel>
     )
   const ctx = t.context
+  const shadow = ctx.mode === "shadow" && !t.sent && !t.applied
   const next = frames.find((g) => g.seq === f.seq + 1)
   const fields = [
     ["请求 ID", ctx.request_id],
@@ -134,7 +141,7 @@ export function Decision({ frames, f, jump, open }: Props) {
     执行差异: divergent,
     手动: (g) => manual(g.trace!),
     缺测: (g) => g.cv.some((c) => c.value == null),
-    缺回执: (g) => !g.trace?.applied?.moves,
+    缺回执: (g) => !!g.trace?.sent?.moves && !g.trace?.applied?.moves,
   }
   const q = search.trim().toLowerCase()
   function matches(g: Frame, group: string) {
@@ -221,132 +228,166 @@ export function Decision({ frames, f, jump, open }: Props) {
           </div>
         </div>
       </Panel>
-      <Panel>
-        <div className="row between wrap">
-          <div className="row wrap">
-            <h2>{ctx.request_id || "step " + t.step}</h2>
-            <TraceStatus f={f} />
-          </div>
-          <div className="seg">
-            <Button variant="ghost" aria-pressed={!units} onClick={() => setUnits(false)}>
-              动作增量
+      {!results.length ? (
+        <Panel>
+          <div className="row between wrap">
+            <div role="status">
+              <h2>{filter === "缺回执" && !q ? "没有缺回执的指令" : "当前窗口没有匹配的记录"}</h2>
+              <p>
+                {filter === "缺回执"
+                  ? "只检查有发送记录、缺少有效执行回执的拍次。仅建议的拍次不计入。"
+                  : "请调整关键词、筛选条件或时间范围。"}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setFilter("")
+                setSearch("")
+              }}
+            >
+              清除筛选
             </Button>
-            <Button variant="ghost" aria-pressed={units} onClick={() => setUnits(true)}>
-              {t.launch?.mqtt || t.launch?.http ? "绝对设定值" : "换算位置"}
-            </Button>
           </div>
-        </div>
-        <div className="stages">
-          {["模型建议", "服务发送", "执行回执"].map((name, i) => {
-            const r = i === 1 ? t.sent : t.applied
-            return (
-              <article key={i}>
-                <div className="row">
-                  <b>{name}</b>
-                </div>
-                <small>{i ? stageTitle(r) : f.model + " · " + fmt(f.latency_ms, 2) + " ms"}</small>
-                {f.mv.map((m, j) => {
-                  const a = i ? r?.moves?.[j] : m.move
-                  const v =
-                    a == null
-                      ? null
-                      : !units
-                        ? a
-                        : (t.launch?.mqtt || t.launch?.http) && !i
-                          ? candidate(m, Math.max(-1, Math.min(1, a))).value
-                          : m.value + a * m.slew
-                  const diff = changed(a, i === 1 ? m.move : i === 2 ? t.sent?.moves?.[j] : null)
-                  return (
-                    <Button
-                      variant="ghost"
-                      key={m.id}
-                      className="move-row"
-                      onClick={() => open(m.id)}
-                      title={m.name + " · 查看变量"}
-                    >
-                      <span>{m.name}</span>
-                      <b className={diff ? "warn" : ""}>
-                        {fmt(v, 4)}
-                        {units && v != null ? " " + m.unit : ""}
-                      </b>
-                      <span className="move-scale">
-                        {a != null && (
-                          <i
-                            style={{
-                              left: 50 + 50 * Math.max(-1, Math.min(a, 0)) + "%",
-                              width: 50 * Math.min(1, Math.abs(a)) + "%",
-                              background: "var(--foreground)",
-                            }}
-                          />
-                        )}
-                      </span>
-                    </Button>
-                  )
-                })}
-              </article>
-            )
-          })}
-        </div>
-        <p>
-          {units
-            ? t.launch?.mqtt || t.launch?.http
-              ? "模型建议已按单拍变化量和量程限幅。绝对值按记录换算，原始值见 MQTT 日志。"
-              : "位置按当拍输入加上动作乘以单拍限速换算，未截断。"
-            : "动作以单拍限速为单位，横条截在 ±1。"}{" "}
-          回执只取自推理服务，空白表示未提供或无效。发送与回执耗时相对调用起点。
-        </p>
-        <Grid
-          headers={["操纵量", "当拍输入", "下一拍输入", "按回执换算", "下一拍与回执之差"]}
-          rows={f.mv.map((m, j) => {
-            const obs = next && continuous(f, next) ? matching(next, m)?.value : null
-            const a = t.applied?.moves?.[j],
-              pos = a != null ? m.value + a * m.slew : null
-            return [
-              m.name + " " + m.unit,
-              fmt(m.value, 4),
-              fmt(obs, 4),
-              fmt(pos, 4),
-              fmt(pos != null && obs != null ? obs - pos : null, 4),
-            ]
-          })}
-        />
-      </Panel>
-      <Panel>
-        <h2>模型规划过程</h2>
-        <Grid
-          headers={[
-            "操纵量",
-            ...t.plans.map((_, j) => (j ? "第 " + j + " 轮" : "初始值")),
-            "最终 μ",
-            "方向",
-            "返回动作",
-          ]}
-          rows={f.mv.map((m, j) => [
-            m.name,
-            ...t.plans.map((p) => fmt(p[j], 5)),
-            fmt(t.mu[j], 5),
-            fmt(t.sign[j], 0),
-            fmt(m.move, 5),
-          ])}
-        />
-        <p>
-          各轮为模型内部规划值。最终 μ 经过 tanh 和方向变换得到返回动作。
-          {!t.plans.length && "此记录未包含中间轮次。"}
-        </p>
-      </Panel>
-      <Panel>
-        <h2>请求信息</h2>
-        <dl className="details-list">
-          {fields
-            .filter(([, v]) => v)
-            .map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
+        </Panel>
+      ) : (
+        <>
+          <Panel>
+            <div className="row between wrap">
+              <div className="row wrap">
+                <h2>{ctx.request_id || "step " + t.step}</h2>
+                <TraceStatus f={f} />
               </div>
-            ))}
-        </dl>
-      </Panel>
+              <div className="seg">
+                <Button variant="ghost" aria-pressed={!units} onClick={() => setUnits(false)}>
+                  动作增量
+                </Button>
+                <Button variant="ghost" aria-pressed={units} onClick={() => setUnits(true)}>
+                  {t.launch?.mqtt || t.launch?.http ? "绝对设定值" : "换算位置"}
+                </Button>
+              </div>
+            </div>
+            <div className="stages">
+              {["模型建议", "服务发送", "执行回执"].map((name, i) => {
+                const r = i === 1 ? t.sent : t.applied
+                return (
+                  <article key={i}>
+                    <div className="row">
+                      <b>{name}</b>
+                    </div>
+                    <small>
+                      {i
+                        ? shadow
+                          ? i === 1
+                            ? "影子模式，不下发"
+                            : "无需执行回执"
+                          : stageTitle(r)
+                        : f.model + " · " + fmt(f.latency_ms, 2) + " ms"}
+                    </small>
+                    {f.mv.map((m, j) => {
+                      const a = i ? r?.moves?.[j] : m.move
+                      const v =
+                        a == null
+                          ? null
+                          : !units
+                            ? a
+                            : (t.launch?.mqtt || t.launch?.http) && !i
+                              ? candidate(m, Math.max(-1, Math.min(1, a))).value
+                              : m.value + a * m.slew
+                      const diff = changed(a, i === 1 ? m.move : i === 2 ? t.sent?.moves?.[j] : null)
+                      return (
+                        <Button
+                          variant="ghost"
+                          key={m.id}
+                          className="move-row"
+                          onClick={() => open(m.id)}
+                          title={m.name + " · 查看变量"}
+                        >
+                          <span>{m.name}</span>
+                          <b className={diff ? "warn" : ""}>
+                            {fmt(v, 4)}
+                            {units && v != null ? " " + m.unit : ""}
+                          </b>
+                          <span className="move-scale">
+                            {a != null && (
+                              <i
+                                style={{
+                                  left: 50 + 50 * Math.max(-1, Math.min(a, 0)) + "%",
+                                  width: 50 * Math.min(1, Math.abs(a)) + "%",
+                                  background: "var(--foreground)",
+                                }}
+                              />
+                            )}
+                          </span>
+                        </Button>
+                      )
+                    })}
+                  </article>
+                )
+              })}
+            </div>
+            <p>
+              {units
+                ? t.launch?.mqtt || t.launch?.http
+                  ? "模型建议已按单拍变化量和量程限幅。绝对值按记录换算，原始值见接口日志。"
+                  : "位置按当拍输入加上动作乘以单拍限速换算，未截断。"
+                : "动作以单拍限速为单位，横条截在 ±1。"}{" "}
+              回执只取自推理服务，空白表示未提供或无效。发送与回执耗时相对调用起点。
+            </p>
+            <Grid
+              headers={["操纵量", "当拍输入", "下一拍输入", "按回执换算", "下一拍与回执之差"]}
+              rows={f.mv.map((m, j) => {
+                const obs = next && continuous(f, next) ? matching(next, m)?.value : null
+                const a = t.applied?.moves?.[j],
+                  pos = a != null ? m.value + a * m.slew : null
+                return [
+                  m.name + " " + m.unit,
+                  fmt(m.value, 4),
+                  fmt(obs, 4),
+                  fmt(pos, 4),
+                  fmt(pos != null && obs != null ? obs - pos : null, 4),
+                ]
+              })}
+            />
+          </Panel>
+          <Panel>
+            <h2>模型规划过程</h2>
+            <Grid
+              headers={[
+                "操纵量",
+                ...t.plans.map((_, j) => (j ? "第 " + j + " 轮" : "初始值")),
+                "最终 μ",
+                "方向",
+                "返回动作",
+              ]}
+              rows={f.mv.map((m, j) => [
+                m.name,
+                ...t.plans.map((p) => fmt(p[j], 5)),
+                fmt(t.mu[j], 5),
+                fmt(t.sign[j], 0),
+                fmt(m.move, 5),
+              ])}
+            />
+            <p>
+              各轮为模型内部规划值。最终 μ 经过 tanh 和方向变换得到返回动作。
+              {!t.plans.length && "此记录未包含中间轮次。"}
+            </p>
+          </Panel>
+          <Panel>
+            <h2>请求信息</h2>
+            <dl className="details-list">
+              {fields
+                .filter(([, v]) => v)
+                .map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+            </dl>
+          </Panel>
+        </>
+      )}
     </div>
   )
 }

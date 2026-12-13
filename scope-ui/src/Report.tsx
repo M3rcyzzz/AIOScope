@@ -50,6 +50,8 @@ function Stats({ data }: { data: Recording }) {
     .map((r) => r.ms)
     .sort((a, b) => a - b)
   const ack = rows.filter((r) => r.applied).length
+  const unconfirmed = rows.filter((r) => r.sent && !r.applied).length
+  const shadowOnly = rows.every((r) => r.mode === "shadow" && !r.applied && !r.sent)
   const changed = rows.filter((r) => r.flags["服务调整"] || r.flags["执行差异"]).length
   const poor = rows.filter((r) =>
     ["质量异常", "测量缺失", "测量未更新", "回执质量异常", "非有限值"].some((k) => r.flags[k]),
@@ -63,7 +65,18 @@ function Stats({ data }: { data: Recording }) {
           " / " + total,
           total > rows.length ? "缺少 " + (total - rows.length) + " 步" : "窗口内无缺口",
         ],
-        ["有执行回执", ack, "步", ack === rows.length ? "每步均有回执" : rows.length - ack + " 步无回执"],
+        [
+          "有执行回执",
+          ack,
+          "步",
+          shadowOnly
+            ? "影子模式，仅生成建议"
+            : unconfirmed
+              ? unconfirmed + " 步已发送未确认"
+              : ack === rows.length
+                ? "每步均有回执"
+                : "未见缺失的执行回执",
+        ],
         ["动作有差异", changed, "步", "建议、发送与回执对照"],
         ["数据质量异常", poor, "步", rows.length - times.length + " 步推理异常"],
         ["推理耗时 P95", fmt(times[Math.ceil(times.length * 0.95) - 1], 2), "ms", "主机调用计时"],
@@ -119,7 +132,11 @@ function explain(r: Step, { cv, mv }: Channels, selected: number) {
     r.applied_context?.reason ||
     r.sent_context?.reason ||
     r.reason ||
-    (r.applied ? "推理服务提供了执行回执。" : "没有执行回执，无法确认建议是否被采纳。")
+    (r.applied
+      ? "推理服务提供了执行回执。"
+      : !r.sent && r.mode === "shadow"
+        ? "影子模式仅生成建议，无需执行回执。"
+        : "没有执行回执，无法确认建议是否被采纳。")
   )
 }
 
