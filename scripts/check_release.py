@@ -287,6 +287,24 @@ def verify_archive(cli, root, episode, transport, secret, infer, control):
                   "孤立的测试回执不应生成训练片段")
 
 
+def check_station_draft(api, site):
+    """Saving an operator station draft during a live session must not change its transport."""
+    path = "launcher/vfsdk"
+    first = api(path)
+    check(first == {"revision": "new", "draft": None}, "验收目录中已有操作员站草稿")
+    api(path, readonly=True, expected=403)
+    draft = {k: site[k] for k in ("v", "period_ms", "cv", "mv", "pairing", "gain_sign")}
+    draft.update(source="vfsdk", bindings=[dict(id="T", read="test-temp", sp="test-sp"),
+                                          dict(id="A", read="test-position", write="test-set"), dict(id="B")])
+    active = api()["launcher"]
+    saved = api(path, draft, revision=first["revision"])
+    api(path, draft, revision=first["revision"], expected=409)
+    check(api(path) == saved and saved["draft"] == draft, "操作员站离线草稿回读不一致")
+    after = api()["launcher"]
+    check(after["site"] == active["site"] and after["job"]["episode"] == active["job"]["episode"]
+          and after["job"]["mqtt"]["online"], "操作员站草稿影响了活动接口")
+
+
 def run(cli, folder, models, transport, infer, control):
     root = folder / transport
     root.mkdir()
@@ -294,6 +312,7 @@ def run(cli, folder, models, transport, infer, control):
     print(f"{label} · 正在启动独立工作台", flush=True)
     with workbench(cli, root, models) as api:
         site, key, docs, tls = configure(api, transport, infer, control)
+        check_station_draft(api, site)
         peer = https if transport == "http" else mqtts
         with peer(site, key, docs, tls) as call:
             episode, values = exercise(api, call, site, infer, control)

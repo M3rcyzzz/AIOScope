@@ -17,7 +17,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import site, managed, contract
+from . import site, managed, contract, vfsdk
 from .monitor import Trends, readonly
 from .operations import Operations
 from .store import encode
@@ -185,6 +185,30 @@ class Launcher:
             if not self.profile:
                 raise ValueError("尚未配置模型接口")
             return contract.handoff(self.profile, managed.identity(self.profile, self.state))
+
+    def vfsdk_draft(self, payload=None, revision=None):
+        """Read or replace only the offline draft. No change to the live profile or job revision."""
+        if not self.editable:
+            raise Conflict("工作台未启用接口配置权限。")
+        path = self.state / "vfsdk-draft.json"
+        if payload is not None:
+            draft = vfsdk.parse(payload)
+            encoded = encode(draft)
+            site.require(len(encoded) <= vfsdk.MAX_DRAFT, "VFSDK 草稿不能超过 1 MiB")
+        with self.lock:
+            if self.closed:
+                raise Conflict("工作台正在关闭")
+            try:
+                raw = site._read(path, vfsdk.MAX_DRAFT)
+            except FileNotFoundError:
+                raw = None
+            current = hashlib.sha256(raw).hexdigest() if raw is not None else "new"
+            if payload is not None:
+                if revision != current:
+                    raise Conflict("VFSDK 草稿已更新，请重新读取后再保存")
+                self._store(path, encoded)
+                return {"revision": hashlib.sha256(encoded).hexdigest(), "draft": draft}
+        return {"revision": current, "draft": vfsdk.parse(raw) if raw is not None else None}
 
     def configure(self, payload, revision, *, preview=False, guided=False):
         """Plan, then atomically install an operator-owned profile. No host paths in uploads."""

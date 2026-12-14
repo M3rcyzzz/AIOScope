@@ -461,3 +461,13 @@
     min-width: 6rem;
   }
 }
+
+.interface .vf-period input {
+  width: 7rem;
+}
+.interface .vf-link {
+  align-items: center;
+  padding-block: var(--ds-space-3);
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}

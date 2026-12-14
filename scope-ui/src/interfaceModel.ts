@@ -424,6 +424,15 @@ function cvSettings(r: Point) {
     ...(r.role === "track" && r.explicitTol ? { tol: +r.precision } : r.tol !== "" ? { tol: +r.tol } : {}),
   }
 }
+export function channels(d: Table) {
+  const channel = (r: Point) => ({ id: r.id, unit: r.unit, min: +r.min, max: +r.max })
+  return {
+    cv: d.cv.map((r) => ({ ...channel(r), ...cvSettings(r) })),
+    mv: d.mv.map((r) => ({ ...channel(r), slew: +r.slew })),
+    pairing: d.pairs,
+    gain_sign: d.mv.map((r) => +r.direction),
+  }
+}
 export function payload(d: Draft) {
   const broker = {
     host: d.host,
@@ -431,7 +440,6 @@ export function payload(d: Draft) {
     tls: d.tls,
     ...(d.kind === "external" && !d.keep ? { username: d.username, password: d.password } : {}),
   }
-  const channel = (r: Point) => ({ id: r.id, unit: r.unit, min: +r.min, max: +r.max })
   return {
     v: 1,
     environment: "field",
@@ -449,10 +457,7 @@ export function payload(d: Draft) {
     max_age_ms: +d.age,
     command_ttl_ms: +d.ttl,
     ack_timeout_ms: +d.timeout,
-    cv: d.cv.map((r) => ({ ...channel(r), ...cvSettings(r) })),
-    mv: d.mv.map((r) => ({ ...channel(r), slew: +r.slew })),
-    pairing: d.pairs,
-    gain_sign: d.mv.map((r) => +r.direction),
+    ...channels(d),
   }
 }
 
@@ -653,6 +658,13 @@ function parsePointJSON(text: string): Table {
       tr("JSON 格式不正确，请检查引号、逗号和括号", "Invalid JSON. Check quotes, commas and brackets."),
     )
   }
+  if (body?.source === "vfsdk")
+    throw new Error(
+      tr(
+        "操作员站草稿请用「导入 / 导出 JSON」打开，保留位号映射",
+        "Use Import / export JSON to open operator station drafts with mappings.",
+      ),
+    )
   if (Array.isArray(body)) return rowsAsTable(body)
   if (Array.isArray(body?.points)) return rowsAsTable(body.points)
   const profile = body?.profile ?? body

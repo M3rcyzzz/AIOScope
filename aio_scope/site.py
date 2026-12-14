@@ -94,6 +94,12 @@ def _configured_cv(row):
     return cv
 
 
+def configured_points(p):
+    """Expand editable CV settings on a copy, leaving the operator's input intact."""
+    require(isinstance(p["cv"], list) and 1 <= len(p["cv"]) <= 256, "请核对通道数量")
+    return {**p, "cv": [_configured_cv(row) for row in p["cv"]]}
+
+
 def validate(p, *, uploaded=False):
     fields = ("v", "site", "unit", "environment", "broker", "period_ms", "max_age_ms",
               "command_ttl_ms", "ack_timeout_ms", "cv", "mv", "pairing", "gain_sign")
@@ -150,8 +156,7 @@ def validate(p, *, uploaded=False):
     require(p["environment"] != "bench" or local, "联调配置只允许回环地址")
     require(p["environment"] != "bench" or p["site"] == "bench", "联调专用站点名为 bench")
     require(p["environment"] != "field" or p["site"] != "bench", "现场与联调需使用不同的站点名")
-    require(isinstance(p["cv"], list) and 1 <= len(p["cv"]) <= 256, "请核对通道数量")
-    p = {**p, "cv": [_configured_cv(row) for row in p["cv"]]}
+    p = configured_points(p)
     if managed:
         return validate_channels(p)
     for name in ("password_file", "key_file", "cert_file", "ca_file"):
@@ -175,6 +180,11 @@ def validate_channels(p):
             and 1 <= p["command_ttl_ms"] <= p["period_ms"]
             and p["command_ttl_ms"] <= p["ack_timeout_ms"] <= p["period_ms"],
             "请检查采样周期、输入时效、指令有效期和回执时限，单位均为毫秒")
+    return validate_points(p)
+
+
+def validate_points(p):
+    """Check a resolved model point table independently of the transport."""
     cv, mv = p["cv"], p["mv"]
     require(isinstance(cv, list) and isinstance(mv, list) and 1 <= len(cv) <= 256
             and 1 <= len(mv) <= 128 and len(cv) * len(mv) <= 8192, "请核对通道数量")

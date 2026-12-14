@@ -219,6 +219,38 @@ export function useFeed() {
         )
       return response.json()
     }, []),
+    vfDraft: useCallback(
+      async (revision?: string, body?: string): Promise<{ revision: string; draft: unknown }> => {
+        const response = await fetch("/api/launcher/vfsdk", {
+          method: body ? "POST" : "GET",
+          headers:
+            body && revision
+              ? {
+                  ...viewHeaders,
+                  "X-Scope-Action": "launcher",
+                  "X-Scope-Revision": revision,
+                  "Content-Type": "application/json",
+                }
+              : viewHeaders,
+          body,
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(12000),
+        })
+        if (response.status === 409)
+          throw new Error(
+            tr(
+              "草稿已在其他页面更新。请先导出当前修改，再重新读取。",
+              "This draft changed elsewhere. Export your edits before reloading.",
+            ),
+          )
+        const result = await response.json()
+        if (!response.ok)
+          throw new Error(serverText(result.error || "") || tr("请核对离线草稿", "Check the offline draft."))
+        return result
+      },
+      [],
+    ),
     configure: async (
       body: object,
       revision: string,

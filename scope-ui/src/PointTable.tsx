@@ -40,7 +40,17 @@ export function saveTable(t?: Table) {
     t ? "points.csv" : "points-template.csv",
   )
 }
-function Files({ close, apply, current }: { close: () => void; apply: (t: Table) => void; current?: Table }) {
+function Files({
+  close,
+  apply,
+  current,
+  clearMapping,
+}: {
+  clearMapping?: boolean
+  close: () => void
+  apply: (t: Table) => void
+  current?: Table
+}) {
   const [raw, set] = useState("")
   const [error, fail] = useState("")
   const picker = useRef<HTMLInputElement>(null)
@@ -129,9 +139,11 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
               if (result) apply(result)
             }}
           >
-            {current
-              ? tr("替换点表和配对", "Replace tags and pairings")
-              : tr("导入到草稿", "Import into draft")}
+            {clearMapping
+              ? tr("替换点表并清空位号映射", "Replace tags and clear station mapping")
+              : current
+                ? tr("替换点表和配对", "Replace tags and pairings")
+                : tr("导入到草稿", "Import into draft")}
           </Button>
         </div>
       </div>
@@ -204,6 +216,7 @@ export function locateField(id: string) {
 }
 export function PointTable({
   table: t,
+  clearMapping,
   change,
   checked,
   catalog,
@@ -211,6 +224,7 @@ export function PointTable({
   period,
 }: {
   table: Table
+  clearMapping?: boolean
   change: (next: Partial<Table>) => void
   checked: boolean
   catalog: Map<string, string>
@@ -542,6 +556,7 @@ export function PointTable({
       {dialog === "units" && <UnitImport table={t} close={close} apply={useCatalog} />}
       {dialog === "import" && (
         <Files
+          clearMapping={clearMapping}
           current={t.cv.some((x) => x.id) || t.mv.some((x) => x.id) ? t : undefined}
           close={close}
           apply={(next) => {

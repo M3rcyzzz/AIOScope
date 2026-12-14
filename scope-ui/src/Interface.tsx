@@ -16,16 +16,19 @@ import {
   payload,
   type Reply,
 } from "./interfaceModel"
+import { VfDraft } from "./VfDraft"
 import "./interface.css"
 
 function Wizard({
   feed,
   create,
+  visible,
   cancel,
   done,
   back,
 }: {
   feed: Feed
+  visible: boolean
   create: boolean
   cancel: () => void
   done: (result: Reply) => void
@@ -212,14 +215,16 @@ function Wizard({
         {step === 0 ? (
           <ConnectionForm feed={feed} d={draft} patch={patch} checked={checked} />
         ) : step === 1 ? (
-          <PointTable
-            table={draft}
-            change={patch}
-            checked={checked}
-            catalog={catalog}
-            setCatalog={setCatalog}
-            period={draft.period}
-          />
+          visible && (
+            <PointTable
+              table={draft}
+              change={patch}
+              checked={checked}
+              catalog={catalog}
+              setCatalog={setCatalog}
+              period={draft.period}
+            />
+          )
         ) : (
           test && (
             <>
@@ -513,6 +518,7 @@ function Wizard({
 
 export function Interface({ feed, back }: { feed: Feed; back: () => void }) {
   const s = feed.info!.launcher!
+  const [vf, chooseVf] = useState(s.siteEditable && !s.site)
   const [editing, edit] = useState<"create" | "edit" | undefined>(
     !s.site && s.siteEditable ? "create" : undefined,
   )
@@ -526,54 +532,75 @@ export function Interface({ feed, back }: { feed: Feed; back: () => void }) {
   }, [result, s.site?.id, secret])
   return (
     <div className="workspace stack launcher interface">
-      {editing ? (
-        <Wizard
-          feed={feed}
-          create={editing === "create"}
-          cancel={() => {
-            edit(undefined)
-            done(undefined)
-            window.scrollTo(0, 0)
-          }}
-          done={(r) => {
-            edit(undefined)
-            previous.current = s.site?.id
-            done(r)
-            show(!!r.credential)
-            window.scrollTo(0, 0)
-          }}
-          back={back}
-        />
-      ) : profile ? (
-        <Handoff
-          key={profile.id}
-          feed={feed}
-          p={profile}
-          edit={
-            s.siteEditable
-              ? (create) => {
-                  done(undefined)
-                  edit(create ? "create" : "edit")
-                  window.scrollTo(0, 0)
-                }
-              : undefined
-          }
-          back={back}
-        />
-      ) : (
-        <Empty
-          title={tr("配置由推理机管理", "Managed by the inference host")}
-          detail={
-            serverText(s.siteError || "") ||
-            tr("工作台未启用接口配置权限。", "Interface editing is disabled on this workbench.")
-          }
-        />
+      {s.siteEditable && (
+        <div className="row between wrap">
+          <div className="seg" role="group" aria-label={tr("接入方式", "Connection type")}>
+            <Button aria-pressed={vf} variant="ghost" onClick={() => chooseVf(true)}>
+              {tr("中控 DCS · VFSDK", "SUPCON DCS · VFSDK")}
+            </Button>
+            <Button aria-pressed={!vf} variant="ghost" onClick={() => chooseVf(false)}>
+              HTTP / MQTT
+            </Button>
+          </div>
+          {vf && (
+            <AntTag theme="default">{tr("离线草稿 · SDK 未接入", "Offline draft · SDK unavailable")}</AntTag>
+          )}
+        </div>
       )}
-      {result?.launchError && !secret && (
-        <p role="alert" className="bad">
-          {serverText(result.launchError)}
-        </p>
-      )}
+      {s.siteEditable && <VfDraft feed={feed} visible={vf} />}
+      <div hidden={s.siteEditable && vf}>
+        <div className="stack">
+          {editing ? (
+            <Wizard
+              feed={feed}
+              create={editing === "create"}
+              visible={!vf}
+              cancel={() => {
+                edit(undefined)
+                done(undefined)
+                window.scrollTo(0, 0)
+              }}
+              done={(r) => {
+                edit(undefined)
+                previous.current = s.site?.id
+                done(r)
+                show(!!r.credential)
+                window.scrollTo(0, 0)
+              }}
+              back={back}
+            />
+          ) : profile ? (
+            <Handoff
+              key={profile.id}
+              feed={feed}
+              p={profile}
+              edit={
+                s.siteEditable
+                  ? (create) => {
+                      done(undefined)
+                      edit(create ? "create" : "edit")
+                      window.scrollTo(0, 0)
+                    }
+                  : undefined
+              }
+              back={back}
+            />
+          ) : (
+            <Empty
+              title={tr("配置由推理机管理", "Managed by the inference host")}
+              detail={
+                serverText(s.siteError || "") ||
+                tr("工作台未启用接口配置权限。", "Interface editing is disabled on this workbench.")
+              }
+            />
+          )}
+          {result?.launchError && !secret && (
+            <p role="alert" className="bad">
+              {serverText(result.launchError)}
+            </p>
+          )}
+        </div>
+      </div>
       {result?.credential && secret && (
         <Credential
           result={result}

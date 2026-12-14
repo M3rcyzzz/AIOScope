@@ -319,6 +319,14 @@ function Details({
           </dd>
         </>
       )}
+      {field && !live && job.mqtt?.log && job.episode && job.mqtt.published > 0 && (
+        <>
+          <dt>{tr("累计发送指令", "Commands sent")}</dt>
+          <dd>{job.mqtt.published}</dd>
+          <dt>{tr("累计收到已执行回执", "Execution confirmations received")}</dt>
+          <dd>{job.mqtt.applied}</dd>
+        </>
+      )}
       <dt>{tr("模型指纹", "Model fingerprint")}</dt>
       <dd>
         <CopyText value={job.fingerprint} label={tr("复制模型指纹", "Copy model fingerprint")} />
@@ -374,11 +382,6 @@ function Details({
             </span>
           )}
         </div>
-        {field && !live && job.mqtt?.log && job.episode && (
-          <small>
-            {tr("已下发", "Sent")} {job.mqtt.published} {tr("· 已确认执行", "· Confirmed")} {job.mqtt.applied}
-          </small>
-        )}
         <div className="row wrap">
           {journal}
           {!live && run && run.seq > 0 && (

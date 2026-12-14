@@ -38,6 +38,7 @@ token
 *.secret
 *.secrets.*
 mqtt.json
+vfsdk-draft*.json
 private-*.json
 *.interface.json
 *.openapi.json

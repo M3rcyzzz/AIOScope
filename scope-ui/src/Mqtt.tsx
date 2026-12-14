@@ -589,7 +589,13 @@ export function MqttPanel({
                   : "MQTT"
               : tr("模型接口", "Model interface")}
           </h2>
-          {!site && <AntTag theme="default">{tr("待配置", "Not configured")}</AntTag>}
+          {!site && (
+            <AntTag theme="default">
+              {state.siteEditable
+                ? tr("操作员站 · VFSDK 未接入", "Operator station · VFSDK unavailable")
+                : tr("待配置", "Not configured")}
+            </AntTag>
+          )}
           {site && (
             <AntTag theme={field ? "default" : "warning"}>
               {replay
@@ -775,29 +781,14 @@ export function MqttPanel({
                     </dd>
                   </div>
                 )}
-                <div>
-                  <dt>
-                    {capturing
-                      ? tr("采集日志", "Capture log")
-                      : observe
-                        ? tr("已确认事件", "Confirmed events")
-                        : tr("已发送 / 确认执行", "Sent / confirmed")}
-                  </dt>
-                  <dd>
-                    {capturing
-                      ? ((mqtt.bytes || 0) / 1048576).toFixed(2)
-                      : observe
-                        ? (job.stats?.acked ?? "—")
-                        : mqtt.published + " / " + mqtt.applied}{" "}
-                    <small>
-                      {capturing
-                        ? "MiB"
-                        : observe
-                          ? tr("条", job.stats?.acked === 1 ? "event" : "events")
-                          : tr("拍", "steps")}
-                    </small>
-                  </dd>
-                </div>
+                {capturing ? (
+                  <div>
+                    <dt>{tr("采集日志", "Capture log")}</dt>
+                    <dd>
+                      {((mqtt.bytes || 0) / 1048576).toFixed(2)} <small>MiB</small>
+                    </dd>
+                  </div>
+                ) : null}
               </dl>
               {why &&
                 ![
@@ -972,9 +963,11 @@ export function MqttPanel({
               )}
               <details className="diagnostic">
                 <summary>
-                  {tr("通信与记录 · 拒收", "Communications and logging · Rejected")} {mqtt.rejected}{" "}
-                  {tr("· 重复", "· Duplicates")} {mqtt.duplicates} {tr("· 超时", "· Timeouts")}{" "}
-                  {mqtt.timeouts} {tr("· 重连", "· Reconnects")} {mqtt.reconnects}
+                  {tr("通信与记录", "Communications and logging")}
+                  {mqtt.rejected > 0 && tr(" · 拒收 ", " · Rejected ") + mqtt.rejected}
+                  {mqtt.duplicates > 0 && tr(" · 重复 ", " · Duplicates ") + mqtt.duplicates}
+                  {mqtt.timeouts > 0 && tr(" · 超时 ", " · Timeouts ") + mqtt.timeouts}
+                  {mqtt.reconnects > 0 && tr(" · 重连 ", " · Reconnects ") + mqtt.reconnects}
                 </summary>
                 <div className="row context wrap">
                   {!state.monitor && (
@@ -993,8 +986,23 @@ export function MqttPanel({
                         {tr("本拍推理", "Last inference")}{" "}
                         {mqtt.timings?.inference?.last_ms.toFixed(1) ?? "—"} ms
                       </span>
-                      {!observe && (
+                      {observe ? (
                         <>
+                          <i />
+                          <span>
+                            {tr("已确认记录事件", "Recorder events acknowledged")} {job.stats?.acked ?? "—"}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <i />
+                          <span>
+                            {tr("累计发送指令", "Commands sent")} {mqtt.published}
+                          </span>
+                          <i />
+                          <span>
+                            {tr("累计收到已执行回执", "Execution confirmations received")} {mqtt.applied}
+                          </span>
                           <i />
                           <span>
                             {tr("回执 P95", "Ack P95")} {mqtt.timings?.ack?.p95_ms.toFixed(1) ?? "—"} ms

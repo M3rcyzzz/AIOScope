@@ -1,4 +1,19 @@
 export const messages: Record<string, string> = {
+  "请核对 VFSDK 草稿版本、来源和字段": "Check the VFSDK draft version, source and fields.",
+  "采样周期应为 100 至 3600000 的整数，单位为毫秒": "Enter a whole number from 100 to 3600000 ms.",
+  "每个 CV 和 MV 都需要一条 VFSDK 映射": "Include a VFSDK mapping for each CV and MV.",
+  "请核对 VFSDK 映射字段和点名，点名不能重复": "Check the VFSDK fields and use unique model tags.",
+  "只有跟踪 CV 可以填写 SP 读取地址": "Only tracking CVs can have a setpoint address.",
+  "只有 MV 可以填写写入地址": "Only MVs can have a write address.",
+  "VFSDK 地址应为 1 至 256 个可打印字符": "Use 1 to 256 printable characters per address.",
+  "多个 MV 不能共用同一个写入地址": "Each MV needs a distinct write address.",
+  "写入地址不能与读取地址或 SP 地址相同": "Write addresses cannot match read or setpoint addresses.",
+  "VFSDK 草稿不能超过 1 MiB": "The VFSDK draft cannot exceed 1 MiB.",
+  工作台正在关闭: "The workbench is shutting down.",
+  "VFSDK 草稿已更新，请重新读取后再保存": "Reload the changed VFSDK draft before saving.",
+  "无法读取 VFSDK 草稿，请检查文件内容和权限":
+    "Cannot read the VFSDK draft. Check its contents and permissions.",
+  "工作台未启用接口配置权限。": "Interface editing is disabled on this workbench.",
   模型目录需要是真实目录: "The model directory must be a real directory.",
   "请指定 --mqtt-config": "Specify --mqtt-config.",
   "--mqtt-model 应为 --models 目录中模型库可见的文件名":

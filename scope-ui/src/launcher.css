@@ -445,11 +445,16 @@
   }
 }
 .field-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   padding-block: var(--ds-space-4);
   border-block: 1px solid var(--border);
   gap: var(--ds-stack);
+}
+.field-metrics > div {
+  flex: 1 1 9rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .field-metrics dt {
   color: var(--muted-foreground);
@@ -500,7 +505,12 @@
     font: var(--ds-typo-h3);
     font-variant-numeric: tabular-nums;
   }
-  .field-metrics {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.75rem), 1fr));
+  .field-metrics > div {
+    flex-basis: 7.75rem;
+  }
+}
+@container (max-width: 620px) {
+  .field-metrics > div {
+    flex-basis: max(40%, 7.75rem);
   }
 }

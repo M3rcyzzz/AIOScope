@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
         if not launcher or not self.server.token or self.path not in (
                 "/api/launcher", "/api/launcher/import", "/api/launcher/site",
                 "/api/launcher/site/preview", "/api/launcher/site/apply", "/api/launcher/site/plan",
-                "/api/launcher/bundle"):
+                "/api/launcher/bundle", "/api/launcher/vfsdk"):
             return self.send_error(404)
         if not self._authorized(self.path, write=True):
             return
@@ -221,7 +221,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.packing.release()
             return
         try:
-            if self.path.startswith("/api/launcher/site"):
+            if self.path == "/api/launcher/vfsdk":
+                from .vfsdk import MAX_DRAFT
+                if not launcher.editable:
+                    return self.send_error(403)
+                revisions = self.headers.get_all("X-Scope-Revision", [])
+                if self.headers.get_content_type() != "application/json" or len(revisions) != 1:
+                    return self.send_error(400)
+                if size > MAX_DRAFT:
+                    return self._send(413, encode({"error": "VFSDK 草稿不能超过 1 MiB"}))
+                payload = self.rfile.read(size)
+                if len(payload) != size:
+                    return self.send_error(400)
+                data = launcher.vfsdk_draft(payload, revisions[0])
+            elif self.path.startswith("/api/launcher/site"):
                 from .site import MAX_PROFILE
                 if not launcher.editable:
                     return self.send_error(403)
@@ -297,6 +310,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, encode(self.server.launcher.handoff()))
             except (OSError, ValueError):
                 return self._send(409, encode({"error": "接口或公钥证书不可用，请检查现场配置"}))
+        if route == "/api/launcher/vfsdk" and self.server.launcher and self.server.token:
+            from .launcher import Conflict
+            if not self.server.launcher.editable:
+                return self.send_error(403)
+            if query:
+                return self.send_error(400)
+            try:
+                draft = self.server.launcher.vfsdk_draft()
+            except Conflict as exc:
+                return self._send(409, encode({"error": str(exc)}))
+            except (OSError, ValueError):
+                return self._send(503, encode({"error": "无法读取 VFSDK 草稿，请检查文件内容和权限"}))
+            return self._send(200, encode(draft))
         if route == "/api/launcher/trend" and self.server.launcher:
             match = re.fullmatch(r"episode=([0-9a-f]{32})&cv=([0-9]{1,3})&mv=([0-9]{1,3})", query)
             if not match:

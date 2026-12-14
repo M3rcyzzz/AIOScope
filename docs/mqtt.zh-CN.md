@@ -1,4 +1,6 @@
-# AIO Scope 接入端协议 v1
+# AIO Scope HTTP / MQTT 接入端协议 v1
+
+本文仅适用于单独选择的 HTTP 或 MQTT 接口，原有 v1 报文保持不变。默认的[中控 DCS · VFSDK](scope.zh-CN.md#vfsdk-离线配点)仅用于离线配点，不连接操作员站，也不要求操作员站发送以下报文。
 
 从工作台「模型接口」复制或下载接入资料，核对接口指纹、模型指纹、采样周期、点名、单位和方向。也可单独复制或下载 HTTP 的 OpenAPI 3.1、MQTT 的 AsyncAPI 3 或当前点表 JSON。接入资料含公开配置 `profile`、接口规范 `spec`、示例 `examples` 和证书信息，私密凭据单独交付。本文的名称与数值都是占位示例，不能作为现场参数或真实执行报文。
 
