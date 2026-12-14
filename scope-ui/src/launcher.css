@@ -435,7 +435,7 @@
 }
 .field-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   padding-block: var(--ds-space-4);
   border-block: 1px solid var(--border);
   gap: var(--ds-stack);
@@ -484,8 +484,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@container (max-width:600px) {
+@container (max-width: 860px) {
+  .field-metrics dd {
+    font: var(--ds-typo-h3);
+    font-variant-numeric: tabular-nums;
+  }
   .field-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.75rem), 1fr));
   }
 }

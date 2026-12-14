@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowRight, ChevronRight, Database, Route, Search } from "lucide-react"
+import { Database, Search } from "lucide-react"
 import { Panel, AntTag, Button, Grid, Input } from "./ui"
 import { Progress } from "@tier0/ui/progress"
 import {
@@ -61,40 +61,6 @@ function TraceStatus({ f }: { f: Frame }) {
         ? "error"
         : "warning"
   return <AntTag theme={theme}>{text}</AntTag>
-}
-
-export function TraceLine({ f, open }: { f: Frame; open: () => void }) {
-  const t = f.trace!
-  const changedAt = f.mv.findIndex(
-    (m, j) => changed(m.move, t.sent?.moves?.[j]) || changed(t.sent?.moves?.[j], t.applied?.moves?.[j]),
-  )
-  const j = Math.max(0, changedAt)
-  return (
-    <Button variant="ghost" className="trace-line" onClick={open} aria-label="查看决策追踪">
-      <span className="row">
-        <Route size={16} />
-        <b>{t.context.request_id || "step " + t.step}</b>
-      </span>
-      <span className="row trace-values">
-        <span>{f.mv[j].name}</span>
-        <span>
-          建议 <b>{fmt(f.mv[j].move, 4)}</b>
-        </span>
-        <ArrowRight />
-        <span>
-          发送 <b>{fmt(t.sent?.moves?.[j], 4)}</b>
-        </span>
-        <ArrowRight />
-        <span>
-          执行回执 <b>{fmt(t.applied?.moves?.[j], 4)}</b>
-        </span>
-      </span>
-      <span className="row">
-        <TraceStatus f={f} />
-        <ChevronRight />
-      </span>
-    </Button>
-  )
 }
 
 function stageTitle(r: Receipt | null) {
@@ -159,6 +125,12 @@ export function Decision({ frames, f, jump, open }: Props) {
       ].some((v) => v?.toLowerCase().includes(q))
     )
   }
+  const onlyShadow = frames.every(
+    (g) => !g.trace || (g.trace.context.mode === "shadow" && !g.trace.sent && !g.trace.applied),
+  )
+  const groups = Object.keys(tests).filter(
+    (k) => !onlyShadow || k === filter || frames.some((g) => !!g.trace && tests[k](g)),
+  )
   const results = frames.filter((g) => matches(g, filter))
   const pick = (direction: number) => {
     const row =
@@ -202,20 +174,21 @@ export function Decision({ frames, f, jump, open }: Props) {
         </div>
         <div className="row between wrap">
           <div className="row wrap filters">
-            {["", ...Object.keys(tests)].map((k) => (
-              <Button
-                key={k}
-                aria-pressed={k === filter}
-                variant={k === filter ? "secondary" : "ghost"}
-                onClick={() => {
-                  setFilter(k)
-                  const first = frames.find((g) => matches(g, k))
-                  if (first) jump(first)
-                }}
-              >
-                {k || "全部"}
-              </Button>
-            ))}
+            {groups.length > 0 &&
+              ["", ...groups].map((k) => (
+                <Button
+                  key={k}
+                  aria-pressed={k === filter}
+                  variant={k === filter ? "secondary" : "ghost"}
+                  onClick={() => {
+                    setFilter(k)
+                    const first = frames.find((g) => matches(g, k))
+                    if (first) jump(first)
+                  }}
+                >
+                  {k || "全部"}
+                </Button>
+              ))}
           </div>
           <div className="row wrap">
             <small aria-live="polite">匹配 {results.length} 拍</small>
@@ -267,23 +240,16 @@ export function Decision({ frames, f, jump, open }: Props) {
                 </Button>
               </div>
             </div>
-            <div className="stages">
-              {["模型建议", "服务发送", "执行回执"].map((name, i) => {
+            {shadow && <p>接入端指定本拍只观察。模型照常推理，建议不会下发。</p>}
+            <div className={shadow ? "stages observe-stages" : "stages"}>
+              {(shadow ? ["模型建议"] : ["模型建议", "服务发送", "执行回执"]).map((name, i) => {
                 const r = i === 1 ? t.sent : t.applied
                 return (
                   <article key={i}>
                     <div className="row">
                       <b>{name}</b>
                     </div>
-                    <small>
-                      {i
-                        ? shadow
-                          ? i === 1
-                            ? "影子模式，不下发"
-                            : "无需执行回执"
-                          : stageTitle(r)
-                        : f.model + " · " + fmt(f.latency_ms, 2) + " ms"}
-                    </small>
+                    <small>{i ? stageTitle(r) : f.model + " · " + fmt(f.latency_ms, 2) + " ms"}</small>
                     {f.mv.map((m, j) => {
                       const a = i ? r?.moves?.[j] : m.move
                       const v =
@@ -332,26 +298,28 @@ export function Decision({ frames, f, jump, open }: Props) {
                   ? "模型建议已按单拍变化量和量程限幅。绝对值按记录换算，原始值见接口日志。"
                   : "位置按当拍输入加上动作乘以单拍限速换算，未截断。"
                 : "动作以单拍限速为单位，横条截在 ±1。"}{" "}
-              回执只取自推理服务，空白表示未提供或无效。发送与回执耗时相对调用起点。
+              {!shadow && "回执只取自推理服务，空白表示未提供或无效。发送与回执耗时相对调用起点。"}
             </p>
-            <Grid
-              headers={["操纵量", "当拍输入", "下一拍输入", "按回执换算", "下一拍与回执之差"]}
-              rows={f.mv.map((m, j) => {
-                const obs = next && continuous(f, next) ? matching(next, m)?.value : null
-                const a = t.applied?.moves?.[j],
-                  pos = a != null ? m.value + a * m.slew : null
-                return [
-                  m.name + " " + m.unit,
-                  fmt(m.value, 4),
-                  fmt(obs, 4),
-                  fmt(pos, 4),
-                  fmt(pos != null && obs != null ? obs - pos : null, 4),
-                ]
-              })}
-            />
+            {!shadow && (
+              <Grid
+                headers={["操纵量", "当拍输入", "下一拍输入", "按回执换算", "下一拍与回执之差"]}
+                rows={f.mv.map((m, j) => {
+                  const obs = next && continuous(f, next) ? matching(next, m)?.value : null
+                  const a = t.applied?.moves?.[j],
+                    pos = a != null ? m.value + a * m.slew : null
+                  return [
+                    m.name + " " + m.unit,
+                    fmt(m.value, 4),
+                    fmt(obs, 4),
+                    fmt(pos, 4),
+                    fmt(pos != null && obs != null ? obs - pos : null, 4),
+                  ]
+                })}
+              />
+            )}
           </Panel>
-          <Panel>
-            <h2>模型规划过程</h2>
+          <details className="workspace-fold">
+            <summary>模型规划过程</summary>
             <Grid
               headers={[
                 "操纵量",
@@ -372,9 +340,9 @@ export function Decision({ frames, f, jump, open }: Props) {
               各轮为模型内部规划值。最终 μ 经过 tanh 和方向变换得到返回动作。
               {!t.plans.length && "此记录未包含中间轮次。"}
             </p>
-          </Panel>
-          <Panel>
-            <h2>请求信息</h2>
+          </details>
+          <details className="workspace-fold">
+            <summary>请求信息</summary>
             <dl className="details-list">
               {fields
                 .filter(([, v]) => v)
@@ -385,7 +353,7 @@ export function Decision({ frames, f, jump, open }: Props) {
                   </div>
                 ))}
             </dl>
-          </Panel>
+          </details>
         </>
       )}
     </div>

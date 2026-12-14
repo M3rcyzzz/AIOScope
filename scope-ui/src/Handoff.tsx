@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,45 +17,18 @@ import { AntTag, Button, Choice, Grid, Input, Modal, Panel, Tool } from "./ui"
 import { downloadBlob } from "./data"
 import { channelNames, Topic, type Profile, reasons } from "./Mqtt"
 import type { useFeed } from "./useFeed"
-import { baseAddress, initial, type Reply, type Setup } from "./interfaceModel"
+import { baseAddress, initial, pointJSON, type Reply, type Setup } from "./interfaceModel"
 import { saveTable } from "./PointTable"
+import { CopyButton } from "./CopyButton"
 
 export type Feed = ReturnType<typeof useFeed>
 export function jsonFile(name: string, content: unknown) {
   downloadBlob(new Blob([JSON.stringify(content, null, 2) + "\n"], { type: "application/json" }), name)
 }
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [done, mark] = useState(false)
-  const [error, fail] = useState(false)
-  return (
-    <>
-      <Button
-        icon={done ? <Check /> : <Copy />}
-        variant="outline"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value)
-            mark(true)
-            fail(false)
-            window.setTimeout(() => mark(false), 1500)
-          } catch {
-            fail(true)
-          }
-        }}
-      >
-        {done ? "已复制" : label}
-      </Button>
-      {error && (
-        <small role="alert" className="bad">
-          剪贴板不可用，请手动选择复制。
-        </small>
-      )}
-    </>
-  )
-}
 export function Credential({ result, close }: { result: Reply; close: () => void }) {
   const [visible, show] = useState(false)
   const [warning, setWarning] = useState(false)
+  const [copy, setCopy] = useState<"done" | "manual">()
   const { site, credential } = result
   const secret = credential?.token ?? credential?.password ?? ""
   const address = baseAddress(initial(site))
@@ -98,8 +71,27 @@ export function Credential({ result, close }: { result: Reply; close: () => void
           <Tool label={visible ? "隐藏凭据" : "显示凭据"} onClick={() => show(!visible)}>
             {visible ? <EyeOff /> : <Eye />}
           </Tool>
-          <CopyButton value={secret} label={credential?.token ? "复制令牌" : "复制密码"} />
+          <Button
+            variant="outline"
+            icon={copy === "done" ? <Check /> : <Copy />}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(secret)
+                setCopy("done")
+                window.setTimeout(() => setCopy(undefined), 1500)
+              } catch {
+                setCopy("manual")
+              }
+            }}
+          >
+            {copy === "done" ? "已复制" : credential?.token ? "复制令牌" : "复制密码"}
+          </Button>
         </div>
+        {copy === "manual" && (
+          <small role="alert" className="bad">
+            剪贴板不可用，请先显示凭据，再手动复制。
+          </small>
+        )}
         <small>请通过安全渠道交付。接入凭据不能登录工作台或启用控制。</small>
         {warning && (
           <p className="warn" role="alert">
@@ -229,7 +221,7 @@ function Examples({ setup, capture }: { setup: Setup; capture: boolean }) {
     <Panel>
       <div className="row between wrap">
         <h2>接入示例</h2>
-        <div className="row">
+        <div className="row wrap">
           <Choice label="示例类型" options={names} index={index} onChange={change} />
           <CopyButton value={text} label="复制示例" />
         </div>
@@ -266,6 +258,7 @@ export function Handoff({
   const [error, fail] = useState("")
   const [tries, retry] = useState(0)
   const [issue, problem] = useState("")
+  const [csvIssue, setCsvIssue] = useState("")
   const { job } = state
   const active = job.phase === "running" && job.mode !== "service"
   const link = active ? job.mqtt : undefined
@@ -274,6 +267,12 @@ export function Handoff({
   const loc = baseAddress(initial(p))
   const capture = active && job.mode === "acquire"
   const name = p.site + "-" + p.unit
+  const [format, select] = useState(0)
+  const documents = ["接入资料", http ? "OpenAPI" : "AsyncAPI"]
+  const attachment = format ? setup?.spec : setup
+  const suffix = (format ? " " : "") + documents[format]
+  const json = useMemo(() => (attachment ? JSON.stringify(attachment, null, 2) + "\n" : ""), [attachment])
+  const points = useMemo(() => pointJSON(initial(p)), [p])
   const [saving, save] = useState(false)
   const load = feed.contract
   useEffect(() => {
@@ -282,7 +281,9 @@ export function Handoff({
     fail("")
     load()
       .then((v) => {
-        if (!stale && v.profile.id === p.id) got(v)
+        if (stale) return
+        if (v.profile.id === p.id) got(v)
+        else fail("接口配置已变化，请重新读取接入资料。")
       })
       .catch(() => {
         if (!stale) fail("暂时无法读取接入资料。请检查服务和公钥证书。")
@@ -393,36 +394,22 @@ export function Handoff({
         <div className="row between wrap">
           <h2>接入端收发清单</h2>
           <div className="row wrap">
-            <Button
-              variant="outline"
-              icon={<Download />}
-              onClick={() => {
-                try {
-                  saveTable(initial(p))
-                  problem("")
-                } catch (e) {
-                  problem((e as Error).message)
+            <Choice label="接入资料类型" options={documents} index={format} onChange={select} />
+            <div className="row">
+              <CopyButton label={"复制" + suffix} value={json} />
+              <Tool
+                label={"下载" + suffix}
+                disabled={!attachment}
+                onClick={() =>
+                  jsonFile(
+                    name + (format ? (http ? ".openapi.json" : ".asyncapi.json") : ".interface.json"),
+                    attachment,
+                  )
                 }
-              }}
-            >
-              点表 CSV
-            </Button>
-            <Button
-              variant="outline"
-              icon={<Download />}
-              disabled={!setup}
-              onClick={() => jsonFile(name + (http ? ".openapi.json" : ".asyncapi.json"), setup!.spec)}
-            >
-              {http ? "OpenAPI" : "AsyncAPI"}
-            </Button>
-            <Button
-              variant="outline"
-              icon={<Download />}
-              disabled={!setup}
-              onClick={() => jsonFile(name + ".interface.json", setup)}
-            >
-              接入资料
-            </Button>
+              >
+                <Download />
+              </Tool>
+            </div>
           </div>
         </div>
         {issue && (
@@ -559,23 +546,58 @@ export function Handoff({
       </Panel>
       {setup && <Examples key={String(capture)} setup={setup} capture={capture} />}
       <Panel>
-        <h2>点表与配对</h2>
+        <div className="row between wrap">
+          <h2>点表与配对</h2>
+          <div className="row wrap">
+            <div className="row">
+              <CopyButton label="复制点表 JSON" value={points} />
+              <Tool
+                label="下载点表 JSON"
+                onClick={() =>
+                  downloadBlob(new Blob([points], { type: "application/json" }), name + ".points.json")
+                }
+              >
+                <Download />
+              </Tool>
+            </div>
+            <Button
+              variant="outline"
+              icon={<Download />}
+              onClick={() => {
+                try {
+                  saveTable(initial(p))
+                  setCsvIssue("")
+                } catch (e) {
+                  setCsvIssue((e as Error).message)
+                }
+              }}
+            >
+              点表 CSV
+            </Button>
+          </div>
+        </div>
+        {csvIssue && (
+          <p role="alert" className="bad">
+            {csvIssue}
+          </p>
+        )}
         <Grid
-          headers={["CV", "单位", "下限", "上限", "角色", "标度", "优先级", "关联 MV"]}
+          headers={["CV", "单位", "角色", "下限", "上限", "期望控制精度", "target", "关联 MV"]}
           rows={p.cv.map((r, i) => [
             r.id,
             r.unit,
+            { track: "跟踪", dv: "扰动", zone: "区间" }[r.role],
             r.min,
             r.max,
-            { track: "跟踪", dv: "扰动", zone: "区间" }[r.role],
-            r.scale,
-            r.priority,
+            r.role === "track" ? "±" + (r.tol ?? r.scale) : "—",
+            r.role === "track" ? "每拍目标值" : (r.min + r.max) / 2,
             p.mv
               .filter((_, j) => p.pairing[i][j])
               .map((m) => m.id)
               .join(" · ") || "—",
           ])}
         />
+        <small>跟踪点每拍提供目标值。区间和扰动点的 target 按上下限中点填写。</small>
         <Grid
           headers={["MV", "单位", "下限", "上限", "每拍最大变化量", "方向"]}
           rows={p.mv.map((r, i) => [
@@ -587,6 +609,13 @@ export function Handoff({
             ["反向", "未知", "正向"][p.gain_sign[i] + 1],
           ])}
         />
+        <details>
+          <summary>高级参数</summary>
+          <Grid
+            headers={["CV", "标度", "容差", "优先级"]}
+            rows={p.cv.map((r) => [r.id, r.scale, r.tol ?? r.scale, r.priority])}
+          />
+        </details>
       </Panel>
     </>
   )

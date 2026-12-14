@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { ControlBanner, Journal, SessionDownload } from "./Mqtt"
 import {
   Activity,
-  ArrowLeftRight,
   Bookmark,
   Box,
   Cable,
@@ -12,16 +11,12 @@ import {
   CircleHelp,
   Download,
   FileKey,
-  History,
-  ListFilter,
   LockKeyhole,
   Pause,
   Play,
   Radio,
   Route,
   RotateCcw,
-  Server,
-  X,
 } from "lucide-react"
 import {
   Sidebar,
@@ -41,7 +36,7 @@ import { Launcher } from "./Launcher"
 import { Interface } from "./Interface"
 import { Chart } from "./Chart"
 import { Decision, Recorder } from "./Decision"
-import { Variables, Comparison, TagDetail, Log, Health } from "./Inspect"
+import { Variables, TagDetail, Log, Health } from "./Inspect"
 import {
   clock,
   elapsed,
@@ -62,24 +57,16 @@ import { AntTag, Button, Tool, Modal, Input, Empty } from "./ui"
 import { Slider } from "@tier0/ui/slider"
 import { MobileBar, ShellProvider, WorkspaceHeader } from "./shell"
 
-const pages = [
-  "推理总览",
-  "变量明细",
-  "试算与对比",
-  "事件记录",
-  "运行信息",
-  "决策追踪",
-  "现场运行",
-  "模型接口",
-]
-const LAUNCH = 6
-const INTERFACE = 7
-const icons = [Activity, ListFilter, ArrowLeftRight, History, Server, Route]
+const pages = ["推理监控", "决策追踪", "现场运行", "模型接口"] as const
+const MONITOR = 0,
+  TRACE = 1,
+  LAUNCH = 2,
+  INTERFACE = 3
+const icons = [Activity, Route]
 type Feed = ReturnType<typeof useFeed>
 function SidebarNav({
   info,
   current,
-  hasTrace,
   page,
   navigate,
   switchRun,
@@ -88,7 +75,6 @@ function SidebarNav({
 }: {
   info?: State
   current?: string
-  hasTrace: boolean
   page: number
   navigate: (n: number) => void
   switchRun: (id: string) => void
@@ -134,18 +120,13 @@ function SidebarNav({
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}
-          {(info?.launcher?.monitor
-            ? []
-            : hasTrace || info?.launcher
-              ? [0, 5, 1, 2, 3, 4]
-              : [0, 1, 2, 3, 4]
-          ).map((i) => {
+          {(info?.launcher?.monitor ? [] : [MONITOR, TRACE]).map((i) => {
             const label = pages[i]
             const Icon = icons[i]
             return (
               <SidebarMenuItem key={label}>
                 <SidebarMenuButton
-                  tooltip={label}
+                  tooltip={current ? label : "收到首拍推理记录后可查看"}
                   aria-label={label}
                   isActive={page === i}
                   disabled={!current}
@@ -158,38 +139,42 @@ function SidebarNav({
             )
           })}
         </SidebarMenu>
-        {!collapsed && !!info?.runs.length && <div className="group-title">推理实例</div>}
-        <SidebarMenu className="runs">
-          {info?.runs.map((r) => (
-            <SidebarMenuItem key={r.run}>
-              <SidebarMenuButton
-                isActive={page < LAUNCH && r.run === current}
-                aria-label={r.instance}
-                title={r.instance + " · " + r.run}
-                tooltip={r.instance}
-                onClick={() => done(() => switchRun(r.run))}
-              >
-                <i
-                  className={
-                    "dot " +
-                    (offline || r.ended || r.age > staleAt(r)
-                      ? "muted"
-                      : info.demo || info.replay
-                        ? "sim"
-                        : "")
-                  }
-                />
-                <span>
-                  <b>{r.instance}</b>
-                  <small>
-                    {r.model} · {info.demo ? "仿真回放" : r.run.slice(0, 8)}
-                    {r.ended ? " · 已结束" : ""}
-                  </small>
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
+        {!info?.launcher && !!info?.runs.length && (
+          <>
+            {!collapsed && <div className="group-title">推理实例</div>}
+            <SidebarMenu className="runs">
+              {info?.runs.map((r) => (
+                <SidebarMenuItem key={r.run}>
+                  <SidebarMenuButton
+                    isActive={page < LAUNCH && r.run === current}
+                    aria-label={r.instance}
+                    title={r.instance + " · " + r.run}
+                    tooltip={r.instance}
+                    onClick={() => done(() => switchRun(r.run))}
+                  >
+                    <i
+                      className={
+                        "dot " +
+                        (offline || r.ended || r.age > staleAt(r)
+                          ? "muted"
+                          : info.demo || info.replay
+                            ? "sim"
+                            : "")
+                      }
+                    />
+                    <span>
+                      <b>{r.instance}</b>
+                      <small>
+                        {r.model} · {info.demo ? "仿真回放" : r.run.slice(0, 8)}
+                        {r.ended ? " · 已结束" : ""}
+                      </small>
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </>
+        )}
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
@@ -237,8 +222,8 @@ function Help({ close, launch, monitor }: { close: () => void; launch: boolean; 
           </p>
         )}
         <p>
-          M2 / M3 接入内置 Flight 采集器后，工作台直接读取本机日志。决策追踪可按请求 ID 查找，拍号等于原始
-          step 加一。执行回执取自推理服务，缺少时保留空白。
+          在推理监控看趋势、查变量。在决策追踪按请求 ID 查找，展开事件可跳到对应的一拍。拍号等于原始 step
+          加一。执行回执取自推理服务，缺少时保留空白。
         </p>
         <p>AIO1 等控制器可使用 watch 模式及 Publisher 发布公开观测。与 Flight 选用一种接入方式即可。</p>
         <p>
@@ -246,8 +231,7 @@ function Help({ close, launch, monitor }: { close: () => void; launch: boolean; 
           24 拍绝对值最大的归一化动作，保留正负方向。缺测和断流处曲线断开。
         </p>
         <p>
-          空格定格或播放，方向键逐拍查看，B 键设置对比基准，M
-          键添加标记。点击曲线定位，点击变量查看明细。定格只影响当前浏览器。
+          空格定格或播放，方向键逐拍查看，M 键添加标记。点击曲线定位，点击变量查看明细。定格只影响当前浏览器。
         </p>
       </div>
     </Modal>
@@ -360,6 +344,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
   const idx = frozen ? at : frames.length - 1
   const f = frames[idx]
   const latest = feed.frames.at(-1)!
+  const site = f.trace?.launch?.http || f.trace?.launch?.mqtt
   const updated =
     !demo && frozen && f.trace
       ? feed.frames.find(
@@ -376,8 +361,14 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
   const [modal, setModal] = useState("")
   const [memo, setMemo] = useState("")
   const [notes, save] = useState<Note[]>(info.notes || [])
-  const [base, pin] = useState<Frame>()
-  const [span, range] = useState<"all" | "now" | "pair">("all")
+  const variables = useRef<HTMLDetailsElement>(null)
+  const log = useRef<HTMLDetailsElement>(null)
+  function showVariables() {
+    if (!variables.current) return
+    variables.current.open = true
+    variables.current.scrollIntoView({ block: "start" })
+  }
+  const [span, range] = useState<"all" | "now">("all")
   const [format, file] = useState<Format | "zip">("json")
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
@@ -438,7 +429,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
         document.querySelector('[role="dialog"],[role="listbox"]') ||
         (e.target instanceof HTMLElement &&
           e.target.closest('input,textarea,select,[role="slider"],[role="combobox"],[role="listbox"]')) ||
-        (e.key === " " && e.target instanceof HTMLElement && e.target.closest("button"))
+        (e.key === " " && e.target instanceof HTMLElement && e.target.closest("button,summary"))
       )
         return
       switch (e.key.toLowerCase()) {
@@ -454,9 +445,6 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
         case "m":
           open("note")
           break
-        case "b":
-          pin(f)
-          break
         default:
           return
       }
@@ -465,7 +453,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
   })
-  // Keep bookmarks and the selected comparison point while visiting the launcher.
+  // Keep bookmarks and the cursor while visiting the launcher.
   if (page >= LAUNCH) return null
   const close = () => setModal("")
   const tag = (id: string) => open(id)
@@ -518,14 +506,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
               : frozen
                 ? "历史回看"
                 : "实时接收"
-  const pairStart = Math.min(base?.seq ?? 0, f.seq),
-    pairEnd = Math.max(base?.seq ?? 0, f.seq)
-  const clip =
-    span === "now"
-      ? [f]
-      : span === "pair"
-        ? frames.filter((t) => t.seq >= pairStart && t.seq <= pairEnd)
-        : frames
+  const clip = span === "now" ? [f] : frames
   const clipNotes = notes.filter((n) => n.seq >= clip[0].seq && n.seq <= clip[clip.length - 1].seq)
   const canPack = info.flight && f.trace?.batch === 1 && run?.batch === 1 && !feed.error
   const tooLarge = clip.at(-1)!.seq - clip[0].seq >= 240
@@ -544,7 +525,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
         <header className="row between wrap">
           <div className="identity">
             <div className="row wrap">
-              <h1>{f.instance}</h1>
+              <h1 title={f.instance}>{site ? site.site + " / " + site.unit : f.instance}</h1>
               {demo || frozen || run?.ended ? (
                 <AntTag
                   theme={feed.error ? "error" : run?.ended && !demo && !info.replay ? "success" : "default"}
@@ -574,11 +555,9 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                     {info.demo
                       ? "M3 随机初始化 · 仿真"
                       : f.trace.launch
-                        ? launchLabel(f.trace.launch, f.trace.context.phase)
+                        ? launchLabel(f.trace.launch, f.trace.context.phase, !!site)
                         : "Flight · 批次通道 " + f.trace.lane}
                   </span>
-                  <i />
-                  <span>原始步 {f.trace.step}</span>
                 </>
               )}
             </div>
@@ -603,13 +582,13 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             )}
           </Alert>
         )}
-        {page === 0 && (
+        {page === MONITOR && (
           <>
             {issues.length > 0 && (
               <Alert className="alert row between border-border rounded-md" role="status">
                 <CircleAlert />
                 <span>{issues.length} 个变量存在缺测、陈旧、越界或无效动作</span>
-                <Button variant="ghost" onClick={() => navigate(1)}>
+                <Button variant="ghost" onClick={showVariables}>
                   查看变量
                 </Button>
               </Alert>
@@ -617,41 +596,49 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             <Flow
               f={display}
               summary={summary}
-              compare={() => {
-                seek(idx)
-                navigate(2)
-              }}
               history={history}
               detail={tag}
               info={() => {
-                if (f.trace) seek(idx)
-                navigate(f.trace ? 5 : 4)
+                seek(idx)
+                navigate(TRACE)
               }}
-              all={() => navigate(1)}
+              all={showVariables}
             />
-            <Chart frames={frames} f={display} jump={jump} base={base} />
+            <Chart frames={frames} f={display} jump={jump} />
+            <details ref={variables} className="workspace-fold">
+              <summary>
+                全部变量{" "}
+                <small>
+                  {f.cv.length} CV · {f.mv.length} MV
+                </small>
+              </summary>
+              <Variables pins={pins} pin={togglePin} f={f} history={history} open={tag} />
+            </details>
           </>
         )}
-        {page === 1 && (
-          <Variables pins={pins} pin={togglePin} f={f} history={history} open={tag} base={base} />
-        )}
-        {page === 2 && <Comparison f={f} base={base} setBase={pin} detail={tag} />}
-        {page === 3 && (
-          <Log
-            list={list}
-            go={(e) => {
-              seek(frames.findIndex((t) => t.seq === e.seq))
-              navigate(0)
-            }}
-          />
-        )}
-        {page === 4 && (
+        {page === TRACE && (
           <>
-            {info.flight && <Recorder info={info} run={run} />}
-            <Health f={f} frames={frames} demo={info.demo} replay={info.replay} rejected={info.rejected} />
+            <details className="workspace-fold" ref={log} open={!f.trace || undefined}>
+              <summary>
+                事件与标记 <small>窗口内 {list.length} 条</small>
+              </summary>
+              <Log
+                list={list}
+                go={(e) => {
+                  const pos = frames.findIndex((v) => v.seq === e.seq)
+                  if (pos < 0) return
+                  seek(pos)
+                  if (log.current) log.current.open = false
+                  navigate(frames[pos].trace ? TRACE : MONITOR)
+                }}
+              />
+            </details>
+            {f.trace && <Decision frames={frames} f={f} jump={jump} open={tag} />}
           </>
         )}
-        {page === 5 && <Decision frames={frames} f={f} jump={jump} open={tag} />}
+        {(!info.launcher || run?.run !== info.launcher.job.episode) && (
+          <RunInfo info={info} frames={frames} />
+        )}
       </div>
       <div className="transport">
         {!demo && frozen && (
@@ -663,7 +650,6 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                 onClick={() => {
                   play(false)
                   freeze(frames.map((t) => (t === f ? updated : t)))
-                  if (base?.seq === f.seq) pin(updated)
                 }}
               >
                 有新回执，更新此拍
@@ -745,16 +731,6 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                 限幅 {clipped.length}
               </Button>
             )}
-            {base ? (
-              <Button variant="secondary" className="base" title="清除基准" onClick={() => pin(undefined)}>
-                基准 #{base.seq}
-                <X />
-              </Button>
-            ) : (
-              <Button variant="outline" icon={<ArrowLeftRight />} className="base" onClick={() => pin(f)}>
-                设为基准
-              </Button>
-            )}
             {!demo && (
               <Button
                 variant={frozen ? "default" : "secondary"}
@@ -820,15 +796,15 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             <div className="row wrap">
               <span>范围</span>
               <div className="seg">
-                {(["all", "now", "pair"] as const).map((s, i) => (
+                {(["all", "now"] as const).map((s, i) => (
                   <Button
                     key={s}
                     variant="ghost"
                     aria-pressed={span === s}
-                    disabled={saving || (s === "pair" && (!base || !frames.some((t) => t.seq === base.seq)))}
+                    disabled={saving}
                     onClick={() => range(s)}
                   >
-                    {["保留窗口", "当前拍", "基准至当前"][i]}
+                    {["保留窗口", "当前拍"][i]}
                   </Button>
                 ))}
               </div>
@@ -861,14 +837,12 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                 : format === "html"
                   ? "内含交互工作台，离线打开即可回放。文件未加密。"
                   : format === "json"
-                    ? "保留所选画面中的数据、标记及可用的试算分支。"
-                    : "按变量展开，不含试算分支。"}
+                    ? "保留所选记录的原始数据与标记。"
+                    : "按变量展开，便于用表格软件分析。"}
             </p>
             {format === "zip" && (tooLarge || !canPack) && (
               <p className="warn">
-                {tooLarge
-                  ? "范围超过 240 步，请选当前拍或较短的基准区间。"
-                  : "当前无法访问原始记录，请选择其他格式。"}
+                {tooLarge ? "所选范围超过 240 步，请选择当前拍。" : "当前无法访问原始记录，请选择其他格式。"}
               </p>
             )}
             {saveError && (
@@ -922,6 +896,22 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
   )
 }
 
+function RunInfo({ info, frames }: { info: State; frames: Frame[] }) {
+  const f = frames.at(-1)
+  if (!f) return null
+  const run = info.runs.find((r) => r.run === f.run)
+  return (
+    <details className="workspace-fold">
+      <summary>
+        运行信息 <small>采集状态、记录缺口与推理耗时</small>
+      </summary>
+      <div className="stack">
+        {info.flight && <Recorder info={info} run={run} />}
+        <Health f={f} frames={frames} demo={info.demo} replay={info.replay} rejected={info.rejected} />
+      </div>
+    </details>
+  )
+}
 function Shell() {
   const feed = useFeed()
   const [chosenPage, setPage] = useState<number>()
@@ -965,7 +955,6 @@ function Shell() {
       <SidebarNav
         info={feed.info}
         current={activeRun}
-        hasTrace={!!feed.frames[0]?.trace}
         page={page}
         navigate={(i) => {
           if (i < LAUNCH && activeRun && activeRun !== current) feed.switchRun(activeRun)
@@ -979,7 +968,11 @@ function Shell() {
         <MobileBar page={title} />
         {page !== LAUNCH && <ControlBanner feed={feed} />}
         {page === LAUNCH && feed.info?.launcher && (
-          <Launcher feed={feed} view={view} configure={() => navigate(INTERFACE)} />
+          <Launcher feed={feed} view={view} configure={() => navigate(INTERFACE)}>
+            {!monitor && current && current === job?.episode && (
+              <RunInfo info={feed.info} frames={feed.frames} />
+            )}
+          </Launcher>
         )}
         {opened && feed.info?.launcher && !monitor && (
           <div hidden={page !== INTERFACE}>

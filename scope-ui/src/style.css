@@ -605,10 +605,6 @@ button.limit {
   stroke: var(--foreground);
   stroke-width: 1;
 }
-.plot .baseline {
-  stroke: var(--highlight-ink);
-  stroke-width: 2;
-}
 .plot .tip {
   fill: var(--background);
 }
@@ -637,7 +633,6 @@ button.limit {
   gap: 4px;
 }
 .speed,
-.base,
 button.limit {
   padding-inline: 8px;
   white-space: nowrap;
@@ -868,9 +863,6 @@ label {
   flex-direction: column;
   gap: 12px;
 }
-.choices button[aria-pressed="true"] {
-  box-shadow: inset 0 -2px var(--highlight);
-}
 @container (min-width:1250px) {
   .map {
     --map-h: 280px;
@@ -1048,10 +1040,6 @@ label {
     width: 100%;
     justify-content: flex-end;
   }
-  .base {
-    font-size: 12px;
-    padding: 4px;
-  }
   .movement {
     flex-wrap: wrap;
     row-gap: 0;
@@ -1137,12 +1125,6 @@ label {
   margin-left: 4px;
   border-left: 1px solid var(--border);
 }
-.probe-link {
-  height: var(--ds-control-sm);
-  padding-inline: 8px;
-  font: var(--ds-label);
-  color: var(--tier0-text-secondary);
-}
 .wires.in .packet {
   animation: sample-in var(--ds-data-duration) var(--ds-data-enter);
 }
@@ -1201,14 +1183,6 @@ button.inlet .spark {
 }
 .outlet small {
   font-size: 12px;
-}
-.choices button {
-  white-space: normal;
-  min-height: 36px;
-  max-width: 100%;
-  height: auto;
-  text-align: left;
-  overflow-wrap: anywhere;
 }
 .legend > span {
   overflow-wrap: anywhere;
@@ -1333,9 +1307,6 @@ button.inlet .spark {
   .readout b {
     max-width: 6ch;
   }
-  .flow-links .probe-link {
-    padding: 0;
-  }
 }
 
 .freeze-note {
@@ -1351,100 +1322,6 @@ button.inlet .spark {
   text-underline-offset: 3px;
   padding: 2px 8px;
   cursor: pointer;
-}
-.impact {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-.impact-track {
-  display: block;
-  width: 88px;
-  height: 4px;
-  position: relative;
-  background: var(--border);
-}
-.impact-track:after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -4px;
-  height: 12px;
-  width: 1px;
-  background: var(--foreground);
-}
-.impact-track i {
-  background: var(--foreground);
-  position: absolute;
-  height: 4px;
-  min-width: 0;
-}
-.choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr));
-  gap: 8px;
-}
-.choices button {
-  justify-content: flex-start;
-}
-.choices button[aria-pressed="true"] {
-  background: var(--muted);
-}
-@container (max-width:760px) {
-  .impact-track {
-    display: none;
-  }
-}
-
-/* A receipt describes a single request. The strip stays with the corresponding model card. */
-.trace-line {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  justify-content: space-between;
-  height: auto;
-  font-weight: 400;
-  width: 100%;
-  min-width: 0;
-  color: var(--tier0-text-secondary);
-  padding: 8px;
-  font-size: 14px;
-}
-.trace-line:hover,
-.trace-line:focus-visible {
-  color: var(--foreground);
-}
-.trace-line svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
-}
-.trace-line > span:first-child {
-  max-width: 25%;
-}
-.trace-line b,
-.trace-values > span:first-child {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.trace-line > span:last-child {
-  flex-shrink: 0;
-}
-.trace-values {
-  gap: var(--ds-group-item);
-  font-variant-numeric: tabular-nums;
-}
-.trace-values b {
-  color: var(--foreground);
-  margin-left: 4px;
-}
-.trace-values svg {
-  color: var(--muted-foreground);
-  width: 16px;
-}
-.trace-values > span:not(:first-child) {
-  white-space: nowrap;
 }
 .decision h2,
 .recorder h2 {
@@ -1570,12 +1447,6 @@ button.inlet .spark {
   overflow: auto;
 }
 @container (max-width: 940px) {
-  .trace-values > span:first-child {
-    display: none;
-  }
-  .trace-values {
-    gap: 8px;
-  }
   .stages article {
     padding: 12px;
   }
@@ -1587,12 +1458,6 @@ button.inlet .spark {
   .stages article + article {
     border-left: 0;
     border-top: 1px solid var(--border);
-  }
-  .trace-values {
-    display: none;
-  }
-  .trace-line > span:first-child {
-    max-width: 55%;
   }
   .query {
     width: 100%;
@@ -1623,8 +1488,71 @@ button.inlet .spark {
     flex-wrap: wrap;
   }
 }
-@media (max-height: 905px) {
-  .trace-line {
-    padding-top: 8px;
-  }
+
+.workspace-fold {
+  min-width: 0;
+  max-width: 100%;
+  border-block-start: 1px solid var(--border);
+  scroll-margin-block-start: var(--ds-shell-header);
+}
+.workspace-fold > summary {
+  display: list-item;
+  padding: var(--ds-space-3) var(--ds-space-1);
+  cursor: pointer;
+  font: var(--ds-label);
+  overflow-wrap: anywhere;
+}
+.workspace-fold > summary small {
+  margin-left: var(--ds-space-2);
+  color: var(--tier0-text-secondary);
+}
+.workspace-fold > summary:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.workspace-fold[open] > summary {
+  margin-bottom: var(--ds-space-1);
+}
+.workspace-fold .event-list {
+  max-height: 40vh;
+  overflow: auto;
+}
+.workspace-fold :where(.details-list dd, .details-list dt) {
+  overflow-wrap: anywhere;
+}
+.workspace .stages.observe-stages {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace :is(.decision, .point-panel, .workspace-fold, .identity, .query, .query > div) {
+  min-width: 0;
+  max-width: 100%;
+}
+.workspace .actions {
+  flex-wrap: wrap;
+}
+.workspace details[open] {
+  max-width: 100%;
+}
+.workspace .event {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workspace .decision .move-row {
+  max-width: 100%;
+  min-width: 0;
+}
+.workspace [data-slot="table"] {
+  min-width: 100%;
+}
+.workspace :is(.decision, .workspace-fold) .seg {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.workspace .decision .query {
+  flex-wrap: wrap;
+}
+.workspace .decision .query > div {
+  flex: 1 1 10rem;
+}
+.workspace .decision .query input {
+  width: 100%;
 }

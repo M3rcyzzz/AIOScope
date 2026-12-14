@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowRight, Bookmark, ChevronRight, Pin, PinOff, Search } from "lucide-react"
+import { ChevronRight, Pin, PinOff, Search } from "lucide-react"
 import { Panel, AntTag, Empty, Button, Choice, Input, Grid, Modal, Tool } from "./ui"
 import { Chart } from "./Chart"
 import { Spark } from "./Flow"
@@ -98,7 +98,6 @@ export function Variables({
   f,
   history,
   open,
-  base,
   pins,
   pin,
 }: {
@@ -107,7 +106,6 @@ export function Variables({
   f: Frame
   history: Frame[]
   open: Detail
-  base?: Frame
 }) {
   const [q, search] = useState("")
   const filter = (s: Signal) => (s.name + " " + s.id).toLowerCase().includes(q.trim().toLowerCase())
@@ -115,19 +113,10 @@ export function Variables({
     mv = f.mv.filter(filter)
   const link = (s: Signal) => (
     <Button title={s.name} variant="link" onClick={() => open(s.id)} className="link">
-      {s.name}
+      <span className="truncate">{s.name}</span>
       <ChevronRight />
     </Button>
   )
-  function change(s: Signal) {
-    if (!base) return []
-    const before = matching(base, s)
-    return [
-      before?.value != null && s.value != null && s.unit === before.unit
-        ? delta(s.value - before.value, 3)
-        : "—",
-    ]
-  }
   const pick = (s: Signal) => (
     <div className="row">
       <Tool label={(pins.includes(s.id) ? "取消置顶 " : "置顶 ") + s.id} onClick={() => pin(s.id)}>
@@ -136,7 +125,6 @@ export function Variables({
       {s.id}
     </div>
   )
-  const head = base ? ["较 #" + base.seq + " 变化"] : []
   return (
     <div className="stack">
       <div className="field">
@@ -144,7 +132,7 @@ export function Variables({
         <Input
           id="variable-query"
           icon={<Search size={16} />}
-          className="w-72"
+          wrapClassName="w-72 min-w-0"
           value={q}
           onChange={(e) => search(e.target.value)}
           placeholder="搜索位号或名称"
@@ -154,7 +142,7 @@ export function Variables({
         <Panel>
           <h2>观测输入</h2>
           <Grid
-            headers={["位号", "名称", "类型", "读数", ...head, "目标", "上下限", "数据年龄", "最近 60 拍"]}
+            headers={["位号", "名称", "类型", "读数", "目标", "上下限", "数据年龄", "最近 60 拍"]}
             rows={cv.map((c) => [
               pick(c),
               link(c),
@@ -162,7 +150,6 @@ export function Variables({
               <b className={outside(c) || c.value == null ? "bad" : ""}>
                 {fmt(c.value, 3)} {c.unit}
               </b>,
-              ...change(c),
               c.role === "track" ? fmt(c.target, 3) : "—",
               fmt(c.lo) + " – " + fmt(c.hi),
               elapsed(c.age),
@@ -179,7 +166,6 @@ export function Variables({
               "位号",
               "名称",
               "当前位置",
-              ...head,
               "归一化动作",
               "单拍限速",
               "原始建议",
@@ -194,7 +180,6 @@ export function Variables({
                 <b className={outside(m) ? "bad" : ""}>
                   {fmt(m.value, 3)} {m.unit}
                 </b>,
-                ...change(m),
                 delta(m.move, 4),
                 fmt(m.slew, 3),
                 fmt(k.raw, 3),
@@ -214,130 +199,6 @@ export function Variables({
           </Button>
         </Empty>
       )}
-    </div>
-  )
-}
-
-export function Comparison({
-  f,
-  base,
-  setBase,
-  detail,
-}: {
-  f: Frame
-  base?: Frame
-  setBase: (t?: Frame) => void
-  detail: Detail
-}) {
-  const [choice, choose] = useState("")
-  const probes = f.probes || []
-  const key = (p: (typeof probes)[number]) => p.id + "/" + p.target
-  const probe = probes.find((p) => key(p) === choice) || probes[0]
-  const target = f.cv.find((c) => c.id === probe?.id)
-  return (
-    <div className="stack">
-      <Panel style={{ order: base ? 0 : 1 }}>
-        <div className="row between wrap">
-          <h2>跨拍对比</h2>
-          <div className="row">
-            {base && (
-              <Button variant="ghost" onClick={() => setBase()}>
-                清除
-              </Button>
-            )}
-            <Button variant="outline" icon={<Bookmark />} onClick={() => setBase(f)}>
-              以 #{f.seq} 为基准
-            </Button>
-          </div>
-        </div>
-        {base ? (
-          <>
-            <p>
-              基准 #{base.seq}　{clock(base.ts)}　→　当前 #{f.seq}　{clock(f.ts)}
-            </p>
-            <Grid
-              headers={["变量", "位号", "基准读数", "当前读数", "变化", "基准限幅建议", "当前限幅建议"]}
-              rows={[...f.cv, ...f.mv].map((s) => {
-                const prev = matching(base, s)
-                const k = prev?.unit === s.unit ? prev : undefined
-                return [
-                  <Button variant="link" className="link" onClick={() => detail(s.id)}>
-                    {s.name}
-                  </Button>,
-                  s.id,
-                  fmt(k?.value, 3),
-                  fmt(s.value, 3) + " " + s.unit,
-                  k?.value != null && s.value != null ? delta(s.value - k.value, 3) : "—",
-                  k && "move" in k ? fmt(candidate(k).value, 3) : "—",
-                  "move" in s ? fmt(candidate(s).value, 3) : "—",
-                ]
-              })}
-            />
-          </>
-        ) : (
-          <p>选一拍作为基准，再拖动下方时间轴，查看读数和建议的变化。</p>
-        )}
-      </Panel>
-      <Panel>
-        <h2>同拍试算</h2>
-        {target ? (
-          <>
-            <p>保留第 {f.seq} 拍的输入与模型记忆，只改变一路目标。下面展示推理端提前计算的独立分支。</p>
-            <div className="choices">
-              {probes.map((p, j) => {
-                const c = f.cv.find((x) => x.id === p.id)!
-                return (
-                  <Button
-                    variant={probe === p ? "secondary" : "outline"}
-                    key={j}
-                    aria-pressed={probe === p}
-                    onClick={() => choose(key(p))}
-                  >
-                    {c.name} {fmt(c.target)}
-                    <ArrowRight />
-                    {fmt(p.target)} {c.unit}
-                  </Button>
-                )
-              })}
-            </div>
-            <Grid
-              headers={["操纵量", "原动作", "试算动作", "原限幅建议", "试算限幅建议", "建议变化"]}
-              rows={f.mv.map((m, j) => {
-                const a = candidate(m).value,
-                  b = candidate(m, probe.moves[j]).value
-                return [
-                  m.name,
-                  delta(m.move, 4),
-                  delta(probe.moves[j], 4),
-                  fmt(a, 4),
-                  fmt(b, 4),
-                  a != null && b != null ? (
-                    <div className="impact">
-                      <span className="impact-track" aria-hidden>
-                        <i
-                          style={{
-                            width: Math.min(50, (Math.abs(b - a) / Math.max(m.slew, 1e-12)) * 25) + "%",
-                            left:
-                              50 + Math.max(-50, (Math.min(0, b - a) / Math.max(m.slew, 1e-12)) * 25) + "%",
-                          }}
-                        />
-                      </span>
-                      <b>
-                        {delta(b - a, 4)} {m.unit}
-                      </b>
-                    </div>
-                  ) : (
-                    "—"
-                  ),
-                ]
-              })}
-            />
-            <p>这里只比较本拍建议，不能推断工艺后续响应。试算不会发送到在线模型。</p>
-          </>
-        ) : (
-          <p>本拍没有隔离试算记录。推理服务可随观测包提供 probes，工作台不会发起额外推理。</p>
-        )}
-      </Panel>
     </div>
   )
 }
@@ -450,15 +311,17 @@ export function Health({
           {[
             [
               "数据来源",
-              isHistorical(f.trace?.context.phase) ? "历史数据回放 · 仅观察" : replay
-                ? "本地导出记录 · 离线回放"
-                : demo
-                  ? f.trace
-                    ? "Hflash 反应器仿真 · 随机初始化 M3 · 仿真回执"
-                    : "Hflash 四水箱仿真 · AIO1 实权重 · 单线程 CPU 离线录制"
-                  : f.trace
-                    ? "本机推理进程 · Flight 日志"
-                    : "本机推理进程 · Unix 数据报",
+              isHistorical(f.trace?.context.phase)
+                ? "历史数据回放 · 仅观察"
+                : replay
+                  ? "本地导出记录 · 离线回放"
+                  : demo
+                    ? f.trace
+                      ? "Hflash 反应器仿真 · 随机初始化 M3 · 仿真回执"
+                      : "Hflash 四水箱仿真 · AIO1 实权重 · 单线程 CPU 离线录制"
+                    : f.trace
+                      ? "本机推理进程 · Flight 日志"
+                      : "本机推理进程 · Unix 数据报",
             ],
             ["实例", f.instance],
             ["运行 ID", f.run],

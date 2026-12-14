@@ -13,7 +13,7 @@
   grid-column: span 2;
 }
 .interface .form-field,
-.interface .edit-points label,
+.interface .point-field,
 .interface .connection-preview {
   display: flex;
   flex-direction: column;
@@ -23,8 +23,8 @@
 }
 .interface .form-field input,
 .interface .form-field [role="combobox"],
-.interface .edit-points input,
-.interface .edit-points [role="combobox"] {
+.interface .point-field input,
+.interface .point-field [role="combobox"] {
   width: 100%;
   min-width: 0;
 }
@@ -74,8 +74,7 @@
 .interface .method .row > svg:nth-child(3) {
   margin-left: auto;
 }
-.interface .method[aria-pressed="true"],
-.interface .pair[aria-pressed="true"] {
+.interface .method[aria-pressed="true"] {
   border-color: var(--foreground);
   background: var(--accent);
 }
@@ -158,32 +157,6 @@
   width: var(--ds-icon-sm);
   height: var(--ds-icon-sm);
 }
-.interface .edit-points {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-2);
-}
-.interface .edit-line,
-.interface .edit-head {
-  display: grid;
-  align-items: center;
-  gap: var(--ds-space-2);
-  grid-template-columns:
-    minmax(0, 1.5fr) minmax(0, 0.8fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.25fr) repeat(2, minmax(0, 1fr))
-    var(--ds-space-8);
-}
-.interface .mv .edit-line,
-.interface .mv .edit-head {
-  grid-template-columns:
-    minmax(0, 1.5fr) minmax(0, 0.8fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.5fr) minmax(0, 1.2fr)
-    var(--ds-space-8);
-}
-.interface .edit-head {
-  font: var(--ds-label);
-}
-.interface .edit-points label > span {
-  display: none;
-}
 .interface fieldset {
   margin: 0;
   padding: 0;
@@ -203,21 +176,6 @@
   .interface .method {
     padding: var(--ds-space-3);
   }
-  .interface .edit-head {
-    display: none;
-  }
-  .interface .edit-line,
-  .interface .mv .edit-line {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    align-items: end;
-  }
-  .interface .edit-line + .edit-line {
-    border-top: 1px solid var(--border);
-    padding-top: var(--ds-space-3);
-  }
-  .interface .edit-points label > span {
-    display: block;
-  }
   .interface .directory-row {
     grid-template-columns: 1fr auto;
     gap: var(--ds-space-1);
@@ -234,10 +192,6 @@
   }
   .interface .model-choice {
     grid-column: auto;
-  }
-  .interface .edit-line,
-  .interface .mv .edit-line {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .interface .setup-steps {
     gap: var(--ds-space-1);
@@ -261,5 +215,234 @@
   }
   .interface .directory-row > .row {
     flex-wrap: wrap;
+  }
+}
+.interface .point-panel,
+.interface .pair-panel {
+  gap: var(--ds-space-3);
+}
+.interface .point-panel > p,
+.interface .pair-panel > p:not(.warn) {
+  font: var(--ds-body-sm);
+}
+.interface .point-row + .point-row {
+  border-top: 1px solid var(--border);
+  padding-top: var(--ds-space-3);
+}
+.interface .point-grid,
+.interface .advanced-fields {
+  display: grid;
+  gap: var(--ds-space-3);
+  grid-template-columns: minmax(3rem, auto) minmax(0, 1.55fr) minmax(0, 1.15fr) minmax(0, 1fr) repeat(
+      2,
+      minmax(0, 1fr)
+    ) minmax(0, 1.4fr) var(--ds-control-sm);
+  align-items: start;
+}
+.interface .point-grid.mv {
+  grid-template-columns: minmax(3rem, auto) minmax(0, 1.55fr) minmax(0, 1.15fr) repeat(
+      2,
+      minmax(0, 1fr)
+    ) minmax(0, 1.55fr) minmax(0, 1fr) var(--ds-control-sm);
+}
+.interface .point-field .point-label {
+  font: var(--ds-label);
+}
+.interface .point-field small {
+  font: var(--ds-caption);
+  overflow-wrap: anywhere;
+}
+.interface .point-field small.warn {
+  color: var(--warning);
+}
+.interface .point-field [aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.interface .point-field [data-slot="select-trigger"] {
+  padding-inline: var(--ds-space-2);
+}
+.interface .point-number,
+.interface .point-remove {
+  display: flex;
+  align-items: center;
+  height: var(--ds-control-md);
+  margin-top: calc(var(--ds-stack-tight) + 20px);
+}
+.interface .point-number,
+.interface .point-default {
+  font: var(--ds-caption);
+  white-space: nowrap;
+  color: var(--tier0-text-secondary);
+}
+.interface .midpoint > span:last-child {
+  display: flex;
+  align-items: center;
+  height: var(--ds-control-md);
+  color: var(--tier0-text-secondary);
+  overflow-wrap: anywhere;
+}
+.interface .point-advanced summary {
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font: var(--ds-caption);
+  color: var(--tier0-text-secondary);
+  padding: var(--ds-space-2) 0 0;
+  min-height: var(--ds-control-xs);
+}
+.interface .point-advanced summary svg {
+  width: var(--ds-icon-sm);
+  height: var(--ds-icon-sm);
+}
+.interface .point-advanced summary:hover {
+  text-decoration: underline;
+}
+.interface .point-advanced[open] {
+  margin-top: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-md);
+  background: var(--subtle);
+}
+.interface .point-advanced[open] summary {
+  padding: 0;
+  font: var(--ds-label);
+}
+.interface .advanced-fields {
+  align-items: end;
+  margin-block: var(--ds-space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  max-width: var(--ds-width-measure);
+}
+.interface .advanced-fields button {
+  justify-self: start;
+}
+.interface .point-advanced p {
+  font: var(--ds-caption);
+}
+.interface .matrix-scroll {
+  overflow: auto;
+  max-height: min(50vh, 28rem);
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-md);
+  scroll-padding-top: var(--ds-space-16);
+  scroll-padding-left: min(32vw, 12rem);
+}
+.interface .matrix-scroll table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.interface .matrix-scroll th,
+.interface .matrix-scroll td {
+  padding: 0;
+  height: var(--ds-table-row);
+  text-align: center;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.interface .matrix-scroll tr > :last-child {
+  border-right: none;
+}
+.interface .matrix-scroll tbody tr:last-child > * {
+  border-bottom: none;
+}
+.interface .matrix-scroll th {
+  font: var(--ds-label);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  position: sticky;
+  z-index: 1;
+  background: var(--subtle);
+  min-width: 6rem;
+}
+.interface .matrix-scroll thead th {
+  top: 0;
+}
+.interface .matrix-scroll th:first-child {
+  left: 0;
+  text-align: left;
+  width: clamp(7rem, 20%, 12rem);
+}
+.interface .matrix-scroll thead th:first-child {
+  z-index: 2;
+}
+.interface .pair-name {
+  display: inline-flex;
+  max-width: min(26vw, 10rem);
+  column-gap: var(--ds-space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.interface th:first-child .pair-name {
+  justify-content: flex-start;
+}
+.interface .pair-name small {
+  white-space: nowrap;
+}
+.interface .matrix-scroll .paired-names {
+  width: 25%;
+  max-width: 15rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: var(--ds-space-2);
+}
+.interface .matrix-scroll td[data-linked="true"] {
+  background: var(--highlight-subtle);
+}
+.interface .matrix-scroll td label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ds-table-row);
+  cursor: pointer;
+}
+.interface .matrix-scroll td label:hover {
+  background: var(--accent);
+}
+.interface .matrix-scroll input {
+  width: var(--ds-icon-sm);
+  height: var(--ds-icon-sm);
+  accent-color: var(--foreground);
+  cursor: pointer;
+  scroll-margin: var(--ds-space-3);
+}
+.interface .matrix-scroll td:focus-within {
+  box-shadow: inset 0 0 0 2px var(--highlight-deep);
+}
+@container (max-width:960px) {
+  .interface .point-grid,
+  .interface .point-grid.mv {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .interface .point-number,
+  .interface .point-remove {
+    grid-row: 1;
+    margin-top: 0;
+    height: var(--ds-control-xs);
+  }
+  .interface .point-remove {
+    grid-column: -2;
+    justify-content: flex-end;
+  }
+  .interface .point-id {
+    grid-column: 1;
+  }
+}
+@container (max-width:580px) {
+  .interface .point-grid,
+  .interface .point-grid.mv {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .interface .matrix-scroll th {
+    min-width: 5rem;
+    padding-inline: var(--ds-space-2);
+  }
+  .interface .matrix-scroll th:first-child {
+    min-width: 5.5rem;
+  }
+  .interface .matrix-scroll .paired-names {
+    min-width: 6rem;
   }
 }

@@ -8,7 +8,6 @@ import {
   Copy,
   FileBox,
   Folder,
-  History,
   LoaderCircle,
   Play,
   RefreshCw,
@@ -195,6 +194,73 @@ function Details({
   const running = job.phase === "running"
   if (!job.model) return null
   const issue = job.complete === false || !!stats?.dropped || job.recorderError
+  const compact = running && field && !state.monitor
+  const properties = job.fingerprint && !state.monitor && (
+    <dl className="launch-properties">
+      <dt>运行环境</dt>
+      <dd>
+        {job.device?.toUpperCase()} · PyTorch {job.torch} · {live ? "进程" : "原进程"} {job.pid}
+      </dd>
+      <dt>网络结构</dt>
+      <dd>
+        {job.architecture === "aio_m2_omniplan" ? "M2 OmniPlan" : "M3"} · {job.layers} 层 · 隐藏维度{" "}
+        {job.width} · {job.weights}
+      </dd>
+      {compact && (
+        <>
+          <dt>模型参数</dt>
+          <dd>{job.parameters?.toLocaleString("en-US") ?? "—"}</dd>
+          <dt>预热耗时</dt>
+          <dd>{job.warmupMs == null ? "—" : job.warmupMs + " ms"}</dd>
+          <dt>记录事件</dt>
+          <dd>
+            已确认 {stats?.acked ?? 0} · 待写入 {stats?.queued ?? 0} · 丢失 {stats?.dropped ?? 0}
+          </dd>
+        </>
+      )}
+      <dt>模型指纹</dt>
+      <dd>
+        <CopyText value={job.fingerprint} label="复制模型指纹" />
+      </dd>
+      {job.sha256 && (
+        <>
+          <dt>文件 SHA-256</dt>
+          <dd>
+            <CopyText value={job.sha256} label="复制文件摘要" />
+          </dd>
+        </>
+      )}
+    </dl>
+  )
+  const warnings = (
+    <>
+      {job.error && (
+        <p className="bad" role="alert">
+          {job.error}
+        </p>
+      )}
+      {issue && (
+        <p className="warn" role="alert">
+          本次记录可能不完整。请核对采集状态和记录缺口。
+        </p>
+      )}
+    </>
+  )
+  if (compact && properties)
+    return (
+      <>
+        {warnings}
+        <details className="workspace-fold launch-details">
+          <summary>
+            模型与进程信息{" "}
+            <small>
+              {job.device?.toUpperCase()} · {job.weights === "policy_ema" ? "EMA 权重" : "主权重"}
+            </small>
+          </summary>
+          {properties}
+        </details>
+      </>
+    )
   return (
     <Panel className="launch-details">
       <div className="row between wrap">
@@ -213,13 +279,9 @@ function Details({
         )}
         <div className="row wrap">
           {journal}
-          {run && run.seq > 0 && (
-            <Button
-              variant={running ? "default" : "outline"}
-              icon={<ArrowRight />}
-              onClick={() => view(run.run)}
-            >
-              查看推理
+          {!live && run && run.seq > 0 && (
+            <Button variant="outline" icon={<ArrowRight />} onClick={() => view(run.run)}>
+              查看推理监控
             </Button>
           )}
         </div>
@@ -238,11 +300,7 @@ function Details({
         </div>
       )}
       {job.phase === "stopping" && <p role="status">正在等待本拍完成并写入剩余记录。</p>}
-      {job.error && (
-        <p className="bad" role="alert">
-          {job.error}
-        </p>
-      )}
+      {warnings}
       {job.fingerprint && (
         <dl className="launch-metrics">
           <div>
@@ -281,37 +339,10 @@ function Details({
         </div>
       )}
       {job.rejected ? <p className="warn">本机接口已拒绝 {job.rejected} 个无效或过期请求</p> : null}
-      {issue && (
-        <p className="warn" role="alert">
-          本次记录可能不完整。请在运行信息中核对缺口和采集状态。
-        </p>
-      )}
-      {job.fingerprint && !state.monitor && (
+      {properties && (
         <details>
           <summary>模型与进程信息</summary>
-          <dl className="launch-properties">
-            <dt>运行环境</dt>
-            <dd>
-              {job.device?.toUpperCase()} · PyTorch {job.torch} · {live ? "进程" : "原进程"} {job.pid}
-            </dd>
-            <dt>网络结构</dt>
-            <dd>
-              {job.architecture === "aio_m2_omniplan" ? "M2 OmniPlan" : "M3"} · {job.layers} 层 · 隐藏维度{" "}
-              {job.width} · {job.weights}
-            </dd>
-            <dt>模型指纹</dt>
-            <dd>
-              <CopyText value={job.fingerprint} label="复制模型指纹" />
-            </dd>
-            {job.sha256 && (
-              <>
-                <dt>文件 SHA-256</dt>
-                <dd>
-                  <CopyText value={job.sha256} label="复制文件摘要" />
-                </dd>
-              </>
-            )}
-          </dl>
+          {properties}
         </details>
       )}
     </Panel>
@@ -322,10 +353,12 @@ export function Launcher({
   feed,
   view,
   configure,
+  children,
 }: {
   feed: ReturnType<typeof useFeed>
   view: View
   configure: () => void
+  children?: React.ReactNode
 }) {
   const info = feed.info!,
     state = info.launcher!
@@ -472,6 +505,11 @@ export function Launcher({
           <div className="row wrap">
             {live ? (
               <>
+                {run && run.seq > 0 && (
+                  <Button variant="outline" icon={<ArrowRight />} onClick={() => view(run.run)}>
+                    查看推理监控
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   icon={<Square />}
@@ -694,7 +732,13 @@ export function Launcher({
                   label="运行方式"
                   options={[
                     state.site
-                      ? "现场推理 · " + (state.site.transport === "http" ? "HTTP" : "MQTT")
+                      ? (state.site.origin === "replay" ? "历史回放" : "现场推理") +
+                        " · " +
+                        (state.site.transport === "http"
+                          ? state.site.broker.tls
+                            ? "HTTPS"
+                            : "HTTP"
+                          : "MQTT")
                       : "现场推理",
                     "本机推理服务",
                   ]}
@@ -723,12 +767,6 @@ export function Launcher({
                   disabled={disabled}
                 />
               </label>
-              {field && (
-                <div className="mqtt-mode">
-                  <span>初始状态</span>
-                  <b>仅观察</b>
-                </div>
-              )}
             </div>
             {!selected ? (
               <p>
@@ -737,22 +775,40 @@ export function Launcher({
                   : "请选择已发布的 M2 / M3 权重。"}
               </p>
             ) : (
-              <>
-                <p>
-                  {field
-                    ? state.site?.delivery === "observe"
-                      ? "仅生成和记录模型建议，下发已锁定。"
-                      : "接收带点名和单位的实时观测。核对后可启用下发，按每个 MV 的绝对设定值发送。"
-                    : "启动后等待同一用户的本机请求。服务只返回建议，回执由调用方提供。"}
-                </p>
-              </>
+              <p>
+                {field
+                  ? "「仅加载」会校验并预热模型。「加载并启动」还会接收观测并开始推理。"
+                  : "启动后等待同一用户的本机请求。服务只返回建议，回执由调用方提供。"}
+              </p>
             )}
           </Panel>
         </div>
       )}
+      {!live && !monitor && (
+        <Details
+          job={job}
+          state={state}
+          view={view}
+          run={run}
+          journal={
+            job.episode && (
+              <>
+                {(job.mode === "mqtt" || job.mode === "http") && job.mqtt?.log && (
+                  <Journal feed={feed} episode={job.episode} fail={fail} />
+                )}
+                {!!job.steps && <SessionDownload key={job.episode} feed={feed} episode={job.episode} />}
+              </>
+            )
+          }
+        />
+      )}
+      {children}
       {!!history.length && (
-        <Panel>
-          <h2>采集历史</h2>
+        <details className="workspace-fold">
+          <summary>
+            采集历史 <small>{history.length} 次</small>
+            {history.some((item) => !item.closed) && <small className="warn">有未结束记录</small>}
+          </summary>
           <div className="site-records">
             {history.map((item) => (
               <div key={item.episode} className="row between wrap">
@@ -778,29 +834,13 @@ export function Launcher({
               </div>
             ))}
           </div>
-        </Panel>
-      )}
-      {!live && !monitor && (
-        <Details
-          job={job}
-          state={state}
-          view={view}
-          run={run}
-          journal={
-            job.episode && (
-              <>
-                {(job.mode === "mqtt" || job.mode === "http") && job.mqtt?.log && (
-                  <Journal feed={feed} episode={job.episode} fail={fail} />
-                )}
-                {!!job.steps && <SessionDownload key={job.episode} feed={feed} episode={job.episode} />}
-              </>
-            )
-          }
-        />
+        </details>
       )}
       {!!state.operations?.length && (
-        <Panel>
-          <h2>操作记录</h2>
+        <details className="workspace-fold">
+          <summary>
+            操作记录 <small>最近 {state.operations.length} 条</small>
+          </summary>
           <div className="site-records">
             {state.operations.map((op, i) => (
               <div className="row between wrap" key={op.ms + "-" + i}>
@@ -821,16 +861,14 @@ export function Launcher({
               </div>
             ))}
           </div>
-        </Panel>
+        </details>
       )}
-      <section className="launch-history" hidden={!!monitor || !!(acquiring && !info.runs.length)}>
-        <h2>推理记录</h2>
-        {!info.runs.length ? (
-          <div className="launch-blank">
-            <History />
-            <span>首次推理后，运行记录会出现在这里</span>
-          </div>
-        ) : (
+      {!monitor && !!info.runs.length && (
+        <details className="workspace-fold launch-history">
+          <summary>
+            推理记录 <small>{info.runs.length} 次</small>
+            {info.runs.some((r) => r.errors || r.missing) && <small className="warn">有异常记录</small>}
+          </summary>
           <ul>
             {info.runs.map((r) => (
               <li key={r.run}>
@@ -874,8 +912,8 @@ export function Launcher({
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </details>
+      )}
       {file && (
         <Modal
           title="导入权重"
@@ -914,6 +952,16 @@ export function Launcher({
           }
           close={() => confirmStop(undefined)}
         >
+          {job.mqtt?.armed && (
+            <p className="warn" role="alert">
+              下发仍在启用中。请先暂停下发并核对现场接管状态。
+            </p>
+          )}
+          {job.mqtt?.pending && (
+            <p className="warn" role="alert">
+              仍有指令在途。请先核对执行端回执。
+            </p>
+          )}
           {state.automatic && <p className="warn">手动停止会同时取消此接口的自动启动。</p>}
           <p className="launch-filename">
             {acquiring

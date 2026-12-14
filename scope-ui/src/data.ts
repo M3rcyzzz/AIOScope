@@ -50,14 +50,13 @@ export type LaunchInfo = {
   speed: number
 }
 export const isHistorical = (phase?: string) => phase === "scope.mqtt.replay" || phase === "scope.http.replay"
-export const launchLabel = (l: LaunchInfo, phase?: string) =>
+export const launchLabel = (l: LaunchInfo, phase?: string, omitUnit = false) =>
   [
     l.http
-      ? (isHistorical(phase) ? "HTTP 历史回放" : "HTTP") + " · " + l.http.unit
+      ? (isHistorical(phase) ? "HTTP 历史回放" : "HTTP") + (omitUnit ? "" : " · " + l.http.unit)
       : l.mqtt
         ? (isHistorical(phase) ? "MQTT 历史回放" : l.mqtt.environment === "bench" ? "MQTT 联调" : "MQTT") +
-          " · " +
-          l.mqtt.unit
+          (omitUnit ? "" : " · " + l.mqtt.unit)
         : l.mode === "simulation"
           ? "反应器仿真 · " + l.speed + " 倍"
           : "本机推理服务",
@@ -77,7 +76,13 @@ export type Trace = {
   mu: (number | null)[]
   sign: (number | null)[]
 }
-export const modes = { auto: "自动", manual: "手动", shadow: "影子", fallback: "回退", unknown: "模式未知" }
+export const modes = {
+  auto: "自动",
+  manual: "手动",
+  shadow: "影子模式",
+  fallback: "回退",
+  unknown: "模式未知",
+}
 export const actors = {
   m2: "M2",
   m3: "M3",
@@ -242,14 +247,18 @@ export function events(frames: Frame[], notes: Note[]) {
       if (divergent(f)) emit("差异", rid + " · 执行回执与服务发送值不同", undefined, "warn")
       if (manual(t) && (!prev?.trace || !manual(prev.trace)))
         emit("手动", rid + " · 服务标注手动模式或操作员介入", undefined, "warn")
-      if (prev?.trace && manual(prev.trace) && !manual(t))
-        emit("模式", rid + " · " + modes[t.context.mode || "unknown"])
+      if (prev?.trace && !manual(t) && (manual(prev.trace) || prev.trace.context.mode !== t.context.mode))
+        emit(
+          "模式",
+          rid + " · " + modes[t.context.mode || "unknown"],
+          undefined,
+          t.context.mode === "fallback" ? "warn" : "normal",
+        )
+      else if (!prev?.trace && t.context.mode === "fallback") emit("模式", rid + " · 回退", undefined, "warn")
       if (t.sent?.issue || t.applied?.issue)
         emit("回执", rid + " · 回执与本次请求不匹配，已排除", undefined, "bad")
       if ([t.context, t.sent?.context, t.applied?.context].some(poor))
         emit("质量", rid + " · 服务标注数据异常或陈旧", undefined, "warn")
-      if (t.context.mode === "fallback" || t.context.mode === "shadow")
-        emit("模式", rid + " · " + modes[t.context.mode], undefined, "warn")
     }
     if (f.latency_ms > f.period * 1000 && !(prev && prev.latency_ms > prev.period * 1000))
       emit(

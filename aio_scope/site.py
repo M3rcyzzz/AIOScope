@@ -144,7 +144,8 @@ def validate_channels(p):
         for row in channels:
             base = ("id", "unit", "min", "max")
             extras = ("role", "scale", "priority") if group == "cv" else ("slew",)
-            require(keys(row, base + extras) and text(row["id"]) and NAME.fullmatch(row["id"])
+            optional = ("tol",) if group == "cv" else ()
+            require(keys(row, base + extras, optional) and text(row["id"]) and NAME.fullmatch(row["id"])
                     and row["id"] not in names and text(row["unit"], 32),
                     "请检查通道标识、单位与字段，标识应唯一")
             names.add(row["id"])
@@ -153,6 +154,8 @@ def validate_channels(p):
             if group == "cv":
                 require(row["role"] in ("track", "zone", "dv") and number(row["scale"]) and row["scale"] > 0
                         and number(row["priority"]) and row["priority"] >= 0, "CV 角色、标度或优先级无效")
+                if "tol" in row:
+                    require(number(row["tol"]) and row["tol"] > 0, "CV 容差应为正数")
             else:
                 require(number(row["slew"]) and 0 < row["slew"] <= row["max"] - row["min"],
                         "MV 每拍最大变化量应大于零且不超过量程")

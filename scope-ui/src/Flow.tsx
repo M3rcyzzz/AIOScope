@@ -1,7 +1,7 @@
 import { useState } from "react"
-import { ArrowRight, ChevronRight, Split } from "lucide-react"
+import { ArrowRight, ChevronRight } from "lucide-react"
 import { Button, Panel } from "./ui"
-import { TraceLine } from "./Decision"
+import "./monitor-layout.css"
 import {
   candidate,
   continuous,
@@ -57,7 +57,9 @@ function Model({ f, history, open }: { f: Frame; history: Frame[]; open: () => v
       onClick={open}
       title="查看推理记录。柱高为每拍绝对值最大的归一化动作，保留方向"
     >
-      <span className="model-name">{f.model}</span>
+      <span className="model-name" title={f.model}>
+        {f.model.split(" · ")[0]}
+      </span>
       <svg className="pulse" viewBox="0 0 116 44" aria-hidden>
         {moves.map((a, j) => {
           const h = Math.max(1, Math.min(1, Math.abs(a)) * 20)
@@ -114,7 +116,13 @@ function InputRow({
     <Button
       variant="ghost"
       className={"inlet" + (active ? " active" : "")}
-      title={c.id + " · " + c.name + " · " + roles[c.role] + " · 查看详情"}
+      title={[
+        c.id,
+        c.name,
+        roles[c.role],
+        c.value == null ? "缺测" : fmt(c.value) + " " + c.unit,
+        "查看详情",
+      ].join(" · ")}
       onClick={open}
       onMouseEnter={hover}
       onFocus={hover}
@@ -169,7 +177,7 @@ function OutputRow({
       onClick={open}
       onMouseEnter={hover}
       onFocus={hover}
-      title={m.name + " · 当前位置和限幅建议，查看动作分解"}
+      title={m.name + " · " + fmt(m.value, 3) + " → " + fmt(value, 3) + " " + m.unit + " · 查看动作分解"}
     >
       <span className="row between">
         <b>{m.name}</b>
@@ -207,7 +215,6 @@ export function Flow({
   detail,
   info,
   all,
-  compare,
   summary,
 }: {
   f: Frame
@@ -215,12 +222,12 @@ export function Flow({
   detail: (id: string) => void
   info: () => void
   all: () => void
-  compare: () => void
   summary: string
 }) {
   const [hot, setHot] = useState("")
   const cv = f.cv.slice(0, 4),
     mv = f.mv.slice(0, 3)
+  const limited = cv.length !== f.cv.length || mv.length !== f.mv.length
   const focus = signal(f, hot)
   const inOn = (c: CV) => c.id === hot || !!(focus && "pairs" in focus && focus.pairs.includes(c.id))
   const outOn = (m: MV) => m.id === hot || m.pairs.includes(hot)
@@ -232,13 +239,16 @@ export function Flow({
           <small title={summary}>{summary}</small>
         </div>
         <div className="row flow-links">
-          {!!f.probes?.length && (
-            <Button variant="ghost" className="probe-link" icon={<Split />} onClick={compare}>
-              同拍试算
+          {f.trace && (
+            <Button variant="link" className="px-0" onClick={info}>
+              查看本拍决策
             </Button>
           )}
-          <Button variant="ghost" className="more" onClick={all}>
-            {f.cv.length} 路输入 · {f.mv.length} 路输出 <ChevronRight />
+          <Button variant="ghost" className={limited ? "more extent" : "more"} onClick={all}>
+            {limited
+              ? `输入 ${cv.length}/${f.cv.length} · 输出 ${mv.length}/${f.mv.length} · 置顶变量`
+              : `${f.cv.length} 路输入 · ${f.mv.length} 路输出`}{" "}
+            <ChevronRight />
           </Button>
         </div>
       </div>
@@ -275,12 +285,6 @@ export function Flow({
           ))}
         </div>
       </div>
-      {f.trace && <TraceLine f={history.at(-1)!} open={info} />}
-      {(cv.length !== f.cv.length || mv.length !== f.mv.length) && (
-        <Button variant="link" onClick={all}>
-          当前显示 {cv.length} 路输入和 {mv.length} 路输出，选择置顶变量
-        </Button>
-      )}
     </Panel>
   )
 }

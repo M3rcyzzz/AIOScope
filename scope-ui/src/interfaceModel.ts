@@ -5,9 +5,14 @@ export type Point = {
   type: "cv" | "mv"
   id: string
   unit: string
+  linkedUnit?: boolean
+  unitConfirmed?: boolean
   min: string
   max: string
+  precision: string
+  modes?: Partial<Record<Role, Settings>>
   scale: string
+  tol: string
   priority: string
   slew: string
   role: "track" | "zone" | "dv"
@@ -53,8 +58,10 @@ export function emptyPoint(type: "cv" | "mv"): Point {
     unit: "",
     min: "",
     max: "",
+    precision: "",
     scale: "",
-    priority: "1",
+    priority: "",
+    tol: "",
     slew: "",
     direction: "0",
     role: "track",
@@ -96,16 +103,22 @@ export function initial(p?: Profile): Draft {
         }
       : timers("1000")),
     cv: p
-      ? p.cv.map((r) => ({
-          ...emptyPoint("cv"),
-          id: r.id,
-          unit: r.unit,
-          role: r.role,
-          min: String(r.min),
-          max: String(r.max),
-          scale: String(r.scale),
-          priority: String(r.priority),
-        }))
+      ? p.cv.map((r) =>
+          readCV(
+            {
+              ...emptyPoint("cv"),
+              id: r.id,
+              unit: r.unit,
+              role: r.role,
+              min: String(r.min),
+              max: String(r.max),
+              scale: String(r.scale),
+              tol: r.tol === undefined ? "" : String(r.tol),
+              priority: String(r.priority),
+            },
+            true,
+          ),
+        )
       : [emptyPoint("cv")],
     mv: p
       ? p.mv.map((r, i) => ({
@@ -165,51 +178,143 @@ export function checkLink(d: Draft) {
   return ""
 }
 
-export function checkTable(t: Table) {
-  const names = new Set<string>()
+// The UI holds process requirements. Only the boundary translates them into model inputs.
+// A tracking precision is one side of ±precision, not the full width of the band.
+export function autoScale(r: Pick<Point, "role" | "min" | "max" | "precision">) {
+  if (r.role === "track") return +r.precision
+  return decimal(r.min) && decimal(r.max) && +r.max > +r.min ? (+r.max - +r.min) / 2 : NaN
+}
+export function effectiveCV(r: Point) {
+  const scale = r.scale !== "" ? +r.scale : autoScale(r)
+  const tol = r.role === "track" ? +r.precision : r.tol !== "" ? +r.tol : scale
+  return { scale, tol, priority: +priorityOf(r) }
+}
+
+function readCV(r: Point, legacy: boolean): Point {
+  if (r.role === "track") {
+    if (r.precision && r.tol && +r.precision !== +r.tol)
+      throw new Error("同一跟踪点的 precision 与 tol 不一致")
+    r.precision = r.precision || r.tol || (legacy ? r.scale : "")
+    r.tol = ""
+  } else if (r.precision) throw new Error("只有跟踪点需要填写 precision")
+  if (legacy && r.scale && decimal(r.scale) && +r.scale === autoScale(r)) r.scale = ""
+  return r
+}
+
+type Role = Point["role"]
+type Settings = Pick<Point, "min" | "max" | "precision" | "scale" | "tol" | "priority">
+export function setRole(r: Point, role: Role): Point {
+  const { min, max, precision, scale, tol, priority } = r
+  const modes = { ...r.modes, [r.role]: { min, max, precision, scale, tol, priority } }
+  return {
+    ...r,
+    ...(modes[role] ?? { min: "", max: "", precision: "", scale: "", tol: "", priority: "" }),
+    modes,
+    role,
+  }
+}
+export const validPointName = (s: string) => name.test(s)
+export const validUnit = (s: string) =>
+  s.length > 0 && [...s].length <= 32 && s.trim() === s && !/[\p{C}\p{Z}]/u.test(s.replaceAll(" ", ""))
+
+// Defaults are resolved on output so changing a role never overwrites an explicit zero.
+export function priorityOf(row: Point) {
+  return row.priority === "" ? (row.role === "track" ? "1" : "0") : row.priority
+}
+export function pointKey(kind: Point["type"], i: number, key: keyof Point) {
+  return "point-" + kind + "-" + i + "-" + key
+}
+export const pointLabels = {
+  id: "点名",
+  unit: "单位",
+  min: "下限",
+  max: "上限",
+  precision: "期望控制精度",
+  scale: "手动标度",
+  tol: "容差",
+  role: "角色",
+  priority: "优先级",
+  slew: "每拍最大变化量",
+  direction: "作用方向",
+} as const
+export type PointField = keyof typeof pointLabels
+export type Issue = { message: string; field?: string; reason: string }
+export function tableIssues(t: Table, catalog?: Map<string, string>): Issue[] {
+  const issues: Issue[] = []
+  const names = new Map<string, string[]>()
   if (
     !t.cv.length ||
     !t.mv.length ||
     t.cv.length > 256 ||
     t.mv.length > 128 ||
     t.cv.length * t.mv.length > 8192
-  )
-    return "需要 1–256 个 CV、1–128 个 MV，配对矩阵最多 8192 项"
-  for (const group of ["cv", "mv"] as const) {
-    for (const [i, row] of t[group].entries()) {
-      const label = group.toUpperCase() + " 第 " + (i + 1) + " 行"
-      if (!name.test(row.id)) return label + "需要有效点名。以英文字母或数字开头，最长 64 个字符。"
-      if (names.has(row.id)) return label + "与其他通道重名，请检查 " + row.id
-      names.add(row.id)
-      if (!row.unit.trim() || row.unit !== row.unit.trim() || row.unit.length > 32)
-        return label + "需要工程单位，无量纲请填 1"
-      if (!decimal(row.min) || !decimal(row.max) || +row.max <= +row.min)
-        return label + "需要上下限，上限须大于下限"
-      if (
-        group === "cv" &&
-        (!decimal(row.scale) ||
-          +row.scale <= 0 ||
-          !decimal(row.priority) ||
-          +row.priority < 0 ||
-          !["track", "zone", "dv"].includes(row.role))
-      )
-        return label + "需要正标度、非负优先级和有效角色"
-      if (
-        group === "mv" &&
-        (!decimal(row.slew) ||
-          +row.slew <= 0 ||
-          +row.slew > +row.max - +row.min ||
-          !["-1", "0", "1"].includes(row.direction))
-      )
-        return label + "需要有效方向和每拍变化上限，变化量必须大于零且不超过量程"
-    }
+  ) {
+    const message = "需要 1–256 个 CV、1–128 个 MV，配对矩阵最多 8192 项"
+    return [{ message, reason: message }]
+  }
+  for (const kind of ["cv", "mv"] as const) {
+    t[kind].forEach((r, i) => {
+      const point = kind.toUpperCase() + " " + (i + 1)
+      if (!r.id) return
+      const rows = names.get(r.id) ?? []
+      rows.push(point)
+      names.set(r.id, rows)
+    })
+  }
+  for (const kind of ["cv", "mv"] as const) {
+    t[kind].forEach((r, i) => {
+      const point = kind.toUpperCase() + " " + (i + 1)
+      const add = (key: PointField, reason: string) =>
+        issues.push({
+          field: pointKey(kind, i, key),
+          reason,
+          message: point + " · " + pointLabels[key] + "　" + reason,
+        })
+      const conflict = names.get(r.id)?.find((other) => other !== point)
+      if (!r.id) add("id", "请填写点名")
+      else if (!validPointName(r.id)) add("id", "以字母或数字开头，可用 . _ -，最多 64 位")
+      else if (conflict) add("id", "与 " + conflict + " 重名")
+      if (!r.unit) add("unit", "请填写单位")
+      else if (!validUnit(r.unit)) add("unit", "最多 32 个可打印字符，首尾不留空格")
+      else if (catalog?.has(r.id) && catalog.get(r.id) !== r.unit && !r.unitConfirmed)
+        add("unit", "与导入点表不同，请确认")
+      const numeric = (key: "min" | "max" | "precision" | "scale" | "tol" | "priority" | "slew") => {
+        if (decimal(r[key])) return true
+        add(key, r[key].trim() ? "请输入有效数字" : "请填写" + pointLabels[key])
+        return false
+      }
+      const hasMin = numeric("min")
+      const hasMax = numeric("max")
+      const range = +r.max - +r.min
+      if (hasMin && hasMax && range <= 0) add("max", "须大于下限")
+      if (kind === "cv") {
+        if (r.role === "track" && numeric("precision") && +r.precision <= 0) add("precision", "请填写正数")
+        if (r.role !== "track" && !r.scale && hasMin && hasMax && range > 0 && range / 2 === 0)
+          add("max", "区间过小")
+        if (r.scale !== "" && numeric("scale") && +r.scale <= 0) add("scale", "须大于 0")
+        if (!["track", "zone", "dv"].includes(r.role)) add("role", "请选择角色")
+        if (r.priority !== "" && numeric("priority") && +r.priority < 0) add("priority", "不能小于 0")
+        if (r.tol !== "" && numeric("tol") && +r.tol <= 0) add("tol", "须大于 0")
+      } else {
+        if (numeric("slew")) {
+          if (+r.slew <= 0) add("slew", "须大于 0")
+          else if (hasMin && hasMax && range > 0 && +r.slew > range) add("slew", "不能超过上下限之差")
+        }
+        if (!["-1", "0", "1"].includes(r.direction)) add("direction", "请选择作用方向")
+      }
+    })
   }
   if (
     t.pairs.length !== t.cv.length ||
     !t.pairs.every((row) => row.length === t.mv.length && row.every((x) => x === 0 || x === 1))
-  )
-    return "请核对 CV 与 MV 的配对关系"
-  return ""
+  ) {
+    const message = "请核对 CV 与 MV 的配对关系"
+    issues.push({ message, reason: message })
+  }
+  return issues
+}
+export function checkTable(t: Table) {
+  return tableIssues(t)[0]?.message ?? ""
 }
 export function payload(d: Draft) {
   const broker = {
@@ -236,7 +341,16 @@ export function payload(d: Draft) {
     max_age_ms: +d.age,
     command_ttl_ms: +d.ttl,
     ack_timeout_ms: +d.timeout,
-    cv: d.cv.map((r) => ({ ...channel(r), role: r.role, scale: +r.scale, priority: +r.priority })),
+    cv: d.cv.map((r) => {
+      const { scale, tol, priority } = effectiveCV(r)
+      return {
+        ...channel(r),
+        role: r.role,
+        scale,
+        priority,
+        ...(tol !== scale || r.tol !== "" ? { tol } : {}),
+      }
+    }),
     mv: d.mv.map((r) => ({ ...channel(r), slew: +r.slew })),
     pairing: d.pairs,
     gain_sign: d.mv.map((r) => +r.direction),
@@ -248,45 +362,74 @@ export function baseAddress(d: Draft) {
   const host = d.host.includes(":") ? "[" + d.host + "]" : d.host
   return scheme + (d.tls ? "s" : "") + "://" + (host || "…") + ":" + (d.port || "…")
 }
-export const csvColumns = [
+export function splitLine(line: string, delim: string, trim = true) {
+  const parts: string[] = []
+  let col = "",
+    quoted = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === '"') {
+      if (quoted && line[i + 1] === '"') {
+        i++
+        col += '"'
+      } else quoted = !quoted
+    } else if (ch === delim && !quoted) {
+      parts.push(trim ? col.trim() : col)
+      col = ""
+    } else col += ch
+  }
+  if (quoted) throw new Error("CSV 引号未闭合")
+  return [...parts, trim ? col.trim() : col]
+}
+const columns = [
   "type",
   "id",
   "unit",
   "min",
   "max",
   "role",
-  "scale",
+  "precision",
   "priority",
   "slew",
   "direction",
   "paired_mv",
 ]
+const advanced = ["scale", "tol"]
+function pointRows(t: Table) {
+  return [...t.cv, ...t.mv].map((r, i) => {
+    const common = { type: r.type.toUpperCase(), id: r.id, unit: r.unit, min: +r.min, max: +r.max }
+    return r.type === "cv"
+      ? {
+          ...common,
+          role: r.role,
+          ...(r.role === "track" ? { precision: +r.precision } : {}),
+          priority: +priorityOf(r),
+          paired_mv: t.mv.filter((_, j) => t.pairs[i][j]).map((m) => m.id),
+          ...(r.scale !== "" ? { scale: +r.scale } : {}),
+          ...(r.tol !== "" ? { tol: +r.tol } : {}),
+        }
+      : { ...common, slew: +r.slew, direction: +r.direction }
+  })
+}
+export function pointJSON(t?: Table) {
+  const points = t
+    ? pointRows(t)
+    : [
+        { type: "CV", id: "", unit: "", min: null, max: null, role: "track", precision: null, paired_mv: [] },
+        { type: "MV", id: "", unit: "", min: null, max: null, slew: null, direction: 0 },
+      ]
+  return JSON.stringify({ points }, null, 2)
+}
 export function tableText(t?: Table) {
-  const rows = t
-    ? [...t.cv, ...t.mv].map((r, i) => {
-        const isCV = r.type === "cv"
-        return [
-          r.type.toUpperCase(),
-          r.id,
-          r.unit,
-          r.min,
-          r.max,
-          isCV ? r.role : "",
-          isCV ? r.scale : "",
-          isCV ? r.priority : "",
-          isCV ? "" : r.slew,
-          isCV ? "" : r.direction,
-          isCV
-            ? t.mv
-                .filter((_, j) => t.pairs[i][j])
-                .map((m) => m.id)
-                .join("|")
-            : "",
-        ]
-      })
-    : []
+  const headings = t?.cv.some((r) => r.scale || r.tol) ? [...columns, ...advanced] : columns
+  const rows = (t ? pointRows(t) : []).map((r) =>
+    headings.map((h) => {
+      const v: unknown = (r as Record<string, unknown>)[h]
+      return Array.isArray(v) ? v.join("|") : String(v ?? "")
+    }),
+  )
   return (
-    [csvColumns, ...rows]
+    [headings, ...rows]
       .map((row) =>
         row
           .map((x) => {
@@ -300,74 +443,139 @@ export function tableText(t?: Table) {
   )
 }
 
-function splitLine(line: string, delim: string) {
-  const parts: string[] = []
-  let col = "",
-    quoted = false
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
-    if (ch === '"') {
-      if (quoted && line[i + 1] === '"') {
-        i++
-        col += '"'
-      } else quoted = !quoted
-    } else if (ch === delim && !quoted) {
-      parts.push(col.trim())
-      col = ""
-    } else col += ch
-  }
-  if (quoted) throw new Error("CSV 引号未闭合")
-  return [...parts, col.trim()]
-}
-export function parseTable(text: string): Table {
-  if (text.length > 524288) throw new Error("点表最多 512 KiB")
-  const lines = text
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/)
-    .filter((x) => x.trim())
-  if (lines.length < 3 || lines.length > 385) throw new Error("请带表头粘贴，且至少包含一个 CV 和一个 MV")
-  const delim = lines[0].includes("\t") ? "\t" : ","
-  const headers = splitLine(lines.shift()!, delim).map((x) => x.toLowerCase())
-  if (!csvColumns.every((x) => headers.includes(x)) || headers.length !== csvColumns.length)
-    throw new Error("表头不匹配，请下载点表模板")
+function rowsAsTable(rows: unknown[], legacy: boolean) {
+  if (rows.length < 2 || rows.length > 384) throw new Error("至少填写一个 CV 和一个 MV，最多 384 行")
   const cv: Point[] = [],
     mv: Point[] = [],
     links: string[][] = []
-  lines.forEach((line, index) => {
-    const cols = splitLine(line, delim)
-    if (cols.length !== headers.length) throw new Error("第 " + (index + 2) + " 行列数不匹配")
-    const r = Object.fromEntries(headers.map((h, i) => [h, cols[i]]))
-    const type = r.type.toLowerCase()
-    if (type !== "cv" && type !== "mv") throw new Error("第 " + (index + 2) + " 行类型应为 CV 或 MV")
+  rows.forEach((item, i) => {
+    const line = "第 " + (i + 1) + " 条数据"
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(line + " 应为点位对象")
+    const row = item as Record<string, unknown>
+    const r: Record<string, string> = {}
+    for (const [key, v] of Object.entries(row)) {
+      if (!columns.includes(key) && !advanced.includes(key)) throw new Error(line + " 有未知字段 " + key)
+      if (key === "paired_mv" && Array.isArray(v)) {
+        if (!v.every((x) => typeof x === "string" && validPointName(x)))
+          throw new Error(line + " 的 paired_mv 应为 MV 点名数组")
+        r[key] = v.join("|")
+      } else if (v === null) r[key] = ""
+      else if (
+        typeof v === "string" ||
+        (typeof v === "number" && !["unit", "id", "paired_mv", "type", "role"].includes(key))
+      )
+        r[key] = String(v)
+      else throw new Error(line + " 的 " + key + " 类型不正确")
+    }
+    const type = r.type?.toLowerCase()
+    if (type !== "cv" && type !== "mv") throw new Error(line + " 的 type 应为 CV 或 MV")
+    const misplaced = (
+      type === "cv" ? ["slew", "direction"] : ["role", "precision", "scale", "tol", "priority", "paired_mv"]
+    ).find((k) => r[k])
+    if (misplaced) throw new Error(line + " 是 " + type.toUpperCase() + "，请将 " + misplaced + " 留空")
+    const common = {
+      ...emptyPoint(type),
+      id: r.id ?? "",
+      unit: r.unit ?? "",
+      min: r.min ?? "",
+      max: r.max ?? "",
+    }
     if (type === "cv") {
-      cv.push({
-        ...emptyPoint(type),
-        id: r.id,
-        unit: r.unit,
-        min: r.min,
-        max: r.max,
-        role: r.role as Point["role"],
-        scale: r.scale,
-        priority: r.priority,
-      })
-      links.push(r.paired_mv ? r.paired_mv.split("|").map((s) => s.trim()) : [])
-    } else
-      mv.push({
-        ...emptyPoint(type),
-        id: r.id,
-        unit: r.unit,
-        min: r.min,
-        max: r.max,
-        slew: r.slew,
-        direction: r.direction,
-      })
+      cv.push(
+        readCV(
+          {
+            ...common,
+            role: (r.role || "track") as Role,
+            priority: r.priority ?? "",
+            precision: r.precision ?? "",
+            scale: r.scale ?? "",
+            tol: r.tol ?? "",
+          },
+          legacy,
+        ),
+      )
+      links.push(r.paired_mv ? r.paired_mv.split("|").map((x) => x.trim()) : [])
+    } else mv.push({ ...common, slew: r.slew ?? "", direction: r.direction || "0" })
   })
   const pairs = links.map((names, i) => {
     for (const n of names)
       if (!mv.some((r) => r.id === n)) throw new Error(cv[i].id + " 关联的 MV 不存在，请检查 " + n)
+    if (new Set(names).size !== names.length) throw new Error(cv[i].id + " 重复填写了同一个 MV")
     return mv.map((r) => Number(names.includes(r.id)))
   })
-  const result = { cv, mv, pairs }
+  return { cv, mv, pairs }
+}
+function parsePointJSON(text: string): Table {
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new Error("JSON 格式不正确，请检查引号、逗号和括号")
+  }
+  if (Array.isArray(body))
+    return rowsAsTable(
+      body,
+      body.every((r) => !Object.hasOwn(r ?? {}, "precision")),
+    )
+  if (Array.isArray(body?.points)) return rowsAsTable(body.points, false)
+  const profile = body?.profile ?? body
+  if (Array.isArray(profile?.cv) && Array.isArray(profile?.mv)) {
+    const { cv, mv, pairing, gain_sign } = profile
+    if (
+      !Array.isArray(pairing) ||
+      !Array.isArray(gain_sign) ||
+      gain_sign.length !== mv.length ||
+      !gain_sign.every((n) => [0, -1, 1].includes(n)) ||
+      cv.length > 256 ||
+      mv.length > 128 ||
+      !pairing.every(Array.isArray)
+    )
+      throw new Error("接口点表需要完整的 pairing 和 gain_sign")
+    for (const [kind, rows] of [
+      ["cv", cv],
+      ["mv", mv],
+    ] as const) {
+      const keys = kind === "cv" ? ["min", "max", "scale", "priority"] : ["min", "max", "slew"]
+      rows.forEach((r: Record<string, unknown>, index: number) => {
+        if (
+          !r ||
+          typeof r.id !== "string" ||
+          typeof r.unit !== "string" ||
+          keys.some((k) => !Number.isFinite(r[k])) ||
+          (kind === "cv" && (typeof r.role !== "string" || ("tol" in r && !Number.isFinite(r.tol))))
+        )
+          throw new Error(kind.toUpperCase() + " " + (index + 1) + " 的接口字段缺失或类型不正确")
+      })
+    }
+    const { cv: cs, mv: ms, pairs } = initial(profile)
+    return { cv: cs, mv: ms, pairs }
+  }
+  throw new Error("请粘贴点表 JSON 模板、点位数组或完整接入资料")
+}
+function parseSheet(text: string) {
+  const lines = text.split(/\r?\n/).filter((x) => x.trim())
+  if (lines.length < 3 || lines.length > 385) throw new Error("请带表头粘贴，至少包含一个 CV 和一个 MV")
+  const delim = lines[0].includes("\t") ? "\t" : ","
+  const headers = splitLine(lines.shift()!, delim).map((x) => x.toLowerCase())
+  if (
+    !["type", "id", "unit", "min", "max", "slew"].every((x) => headers.includes(x)) ||
+    headers.some((x) => !columns.includes(x) && !advanced.includes(x)) ||
+    new Set(headers).size !== headers.length
+  )
+    throw new Error("表头不匹配。若只需按点名带入单位，请选择「匹配单位」。")
+  const rows = lines.map((line, index) => {
+    const cols = splitLine(line, delim, false)
+    if (cols.length !== headers.length) throw new Error("第 " + (index + 2) + " 行列数不匹配")
+    return Object.fromEntries(
+      headers.map((h, i) => [h, ["id", "unit"].includes(h) ? cols[i] : cols[i].trim()]),
+    )
+  })
+  return rowsAsTable(rows, !headers.includes("precision"))
+}
+export function parseTable(text: string) {
+  if (new TextEncoder().encode(text).length > 524288) throw new Error("点表最多 512 KiB")
+  const raw = text.replace(/^\uFEFF/, "")
+  const result = /^\s*[[{]/.test(raw) ? parsePointJSON(raw) : parseSheet(raw)
   const error = checkTable(result)
   if (error) throw new Error(error)
   return result

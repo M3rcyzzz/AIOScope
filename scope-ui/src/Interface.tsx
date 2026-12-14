@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react"
 import { ArrowLeft, ArrowRight, Check, Database, FileUp, Play, Save, X } from "lucide-react"
 import { AntTag, Button, Choice, Empty, Panel } from "./ui"
 import { Handoff, Credential, Directory, type Feed } from "./Handoff"
-import { PointTable } from "./PointTable"
+import { PairingNote } from "./PairMatrix"
+import { locateField, PointTable } from "./PointTable"
 import { ConnectionForm } from "./ConnectionForm"
 import {
   checkLink,
-  checkTable,
+  tableIssues,
   initial,
   matches,
   baseAddress,
@@ -33,6 +34,7 @@ function Wizard({
 }) {
   const s = feed.info!.launcher!
   const [draft, update] = useState(() => initial(create ? undefined : s.site))
+  const [catalog, setCatalog] = useState(() => new Map<string, string>())
   const [step, go] = useState(0)
   const [error, fail] = useState("")
   const [test, plan] = useState<Reply>()
@@ -55,6 +57,7 @@ function Wizard({
   const enabled = mode !== 0 || (!noModels && !!current)
   const requiresConfirm = !!s.site || !draft.observe
   function patch(value: Partial<Draft>) {
+    if (value.site !== undefined && value.cv) setCatalog(new Map())
     update((d) => {
       const next = { ...d, ...value }
       if (!matches(next, s.site)) next.keep = false
@@ -78,9 +81,14 @@ function Wizard({
     )
   }
   async function verify() {
-    const err = step === 0 ? checkLink(draft) : checkTable(draft)
+    const first = step === 0 ? undefined : tableIssues(draft, catalog)[0]
+    const err = step === 0 ? checkLink(draft) : first?.message
     check(true)
     if (err) {
+      if (first?.field && locateField(first.field)) {
+        fail("")
+        return
+      }
       message(err)
       return
     }
@@ -193,7 +201,14 @@ function Wizard({
         {step === 0 ? (
           <ConnectionForm feed={feed} d={draft} patch={patch} checked={checked} />
         ) : step === 1 ? (
-          <PointTable table={draft} change={patch} />
+          <PointTable
+            table={draft}
+            change={patch}
+            checked={checked}
+            catalog={catalog}
+            setCatalog={setCatalog}
+            period={draft.period}
+          />
         ) : (
           test && (
             <>
@@ -313,14 +328,45 @@ function Wizard({
                   <i />
                   <span>回执时限 {draft.timeout} ms</span>
                 </div>
-                <Directory profile={test.site} />
+                <PairingNote t={draft} />
                 <details>
-                  <summary>核对模型通道顺序</summary>
+                  <summary>核对点表与主配对</summary>
                   <div className="stack">
-                    <p>CV　{draft.cv.map((r) => r.id + " (" + r.unit + ")").join(" → ")}</p>
-                    <p>MV　{draft.mv.map((r) => r.id + " (" + r.unit + ")").join(" → ")}</p>
+                    {draft.cv.map((r, i) => (
+                      <p key={i}>
+                        <b>
+                          CV {i + 1} · {r.id}
+                        </b>
+                        　
+                        {r.role === "track"
+                          ? "跟踪目标 ±" + r.precision + " " + r.unit + "，量程 " + r.min + " 至 " + r.max
+                          : (r.role === "zone" ? "区间 " : "扰动参考 ") +
+                            r.min +
+                            " 至 " +
+                            r.max +
+                            " " +
+                            r.unit +
+                            "，上报中点 " +
+                            String((+r.min + +r.max) / 2)}
+                        　·　
+                        {draft.mv
+                          .filter((_, j) => draft.pairs[i][j])
+                          .map((m) => m.id)
+                          .join("、") || "未指定配对"}
+                        {r.scale && " · 已手动覆盖标度"}
+                      </p>
+                    ))}
+                    {draft.mv.map((r, i) => (
+                      <p key={i}>
+                        <b>
+                          MV {i + 1} · {r.id}
+                        </b>
+                        　{r.min} 至 {r.max} {r.unit}，每拍最多变化 {r.slew} {r.unit}
+                      </p>
+                    ))}
                   </div>
                 </details>
+                <Directory profile={test.site} />
                 <small>
                   {draft.keep
                     ? "沿用原有接入凭据。"

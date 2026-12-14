@@ -109,6 +109,8 @@ class Plant(PointTable):
         self.fixed = dict(
             lo=[r["min"] for r in cv], hi=[r["max"] for r in cv],
             scale=[r["scale"] for r in cv], cv_priority=[r["priority"] for r in cv],
+            # Old profiles used one value for both features. Keep their observations unchanged.
+            tol=[r.get("tol", r["scale"]) for r in cv],
             cv_mask=np.ones(len(cv)), mv_mask=np.ones(len(mv)),
             cv_is_tracked=[r["role"] == "track" for r in cv],
             cv_is_zone=[r["role"] == "zone" for r in cv], cv_is_dv=[r["role"] == "dv" for r in cv],

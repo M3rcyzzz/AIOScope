@@ -1,17 +1,8 @@
-import { useRef, useState } from "react"
-import { Cable, Check, FileUp, Network, RadioTower } from "lucide-react"
+import { useState } from "react"
+import { Cable, Check, Network, RadioTower } from "lucide-react"
 import { Button, Choice, Input, Panel } from "./ui"
-import {
-  baseAddress,
-  checkLink,
-  initial,
-  isLocal,
-  matches,
-  timers,
-  type Draft,
-  type Kind,
-} from "./interfaceModel"
-import type { Profile } from "./Mqtt"
+import { baseAddress, checkLink, isLocal, matches, timers, type Draft, type Kind } from "./interfaceModel"
+import { InterfaceJson } from "./InterfaceJson"
 import type { Feed } from "./Handoff"
 
 const types = [
@@ -37,8 +28,6 @@ export function ConnectionForm({
   checked: boolean
 }) {
   const state = feed.info!.launcher!
-  const picker = useRef<HTMLInputElement>(null)
-  const [error, fail] = useState("")
   const [advanced, set] = useState(false)
   const external = d.kind === "external"
   const locked = !isLocal(d.host)
@@ -95,78 +84,13 @@ export function ConnectionForm({
       keep: false,
     })
   }
-  async function load(file: File) {
-    try {
-      if (file.size > 384 * 1024) throw new Error()
-      const raw = JSON.parse(await file.text())
-      const profile = raw.profile ?? raw
-      if (
-        profile.v !== 1 ||
-        profile.environment !== "field" ||
-        typeof profile.broker?.host !== "string" ||
-        !Array.isArray(profile.cv) ||
-        !Array.isArray(profile.mv) ||
-        profile.cv.length > 256 ||
-        profile.mv.length > 128 ||
-        !Array.isArray(profile.gain_sign) ||
-        !Array.isArray(profile.pairing)
-      )
-        throw new Error()
-      if (["password_file", "cert_file", "ca_file", "key_file", "verifier"].some((k) => k in profile.broker))
-        throw new Error()
-      const draft = initial(profile as Profile)
-      if (
-        ![
-          draft.prefix,
-          draft.site,
-          draft.unit,
-          draft.host,
-          draft.model,
-          draft.note,
-          ...[...draft.cv, ...draft.mv].flatMap((p) => [p.id, p.unit, p.role]),
-        ].every((s) => typeof s === "string") ||
-        typeof draft.tls !== "boolean" ||
-        draft.pairs.some((row) => !Array.isArray(row) || row.some((n) => !Number.isFinite(n))) ||
-        JSON.stringify(draft.pairs).length > 65536
-      )
-        throw new Error()
-      patch({
-        ...draft,
-        keep: false,
-        username: typeof profile.broker.username === "string" ? profile.broker.username : "",
-        password: typeof profile.broker.password === "string" ? profile.broker.password : "",
-      })
-      fail("")
-    } catch {
-      fail("请导入 v1 接入资料或完整的现场 JSON 点表。含文件路径的配置只能在推理机上加载。")
-    }
-  }
   return (
     <>
       <Panel>
         <div className="row between wrap">
           <h2>连接方式</h2>
-          <Button variant="outline" icon={<FileUp />} onClick={() => picker.current?.click()}>
-            导入接口 JSON
-          </Button>
-          <input
-            hidden
-            ref={picker}
-            type="file"
-            accept=".json,application/json"
-            aria-label="选择接口 JSON"
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              e.target.value = ""
-              if (f) void load(f)
-            }}
-          />
+          <InterfaceJson draft={d} apply={patch} />
         </div>
-        {error && (
-          <p role="alert" className="bad">
-            {error}
-          </p>
-        )}
         <div className="method-picker" aria-label="选择协议" role="group">
           {types.map(({ kind, title, icon: Icon, desc }) => (
             <Button

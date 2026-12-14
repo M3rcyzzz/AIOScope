@@ -18,8 +18,8 @@ export function usePlotSize(measureHeight = false) {
   return { ref, width, height }
 }
 
-type Props = { frames: Frame[]; f: Frame; jump: (f: Frame) => void; base?: Frame; only?: string }
-export function Chart({ frames, f, jump, base, only }: Props) {
+type Props = { frames: Frame[]; f: Frame; jump: (f: Frame) => void; only?: string }
+export function Chart({ frames, f, jump, only }: Props) {
   const { ref, width: w, height } = usePlotSize(!only)
   const [hover, setHover] = useState<number>()
   const [mode, setMode] = useState<"track" | "mv" | "zone">(
@@ -63,19 +63,15 @@ export function Chart({ frames, f, jump, base, only }: Props) {
   const numMin = nums.length ? Math.min(...nums) : 0,
     numMax = nums.length ? Math.max(...nums) : 1
   const pad = numMin === numMax ? Math.max(0.1, Math.abs(numMax) * 0.05) : (numMax - numMin) * 0.12
-  function rangeDigits() {
-    const r = numMax - numMin + pad * 2
-    return r < 0.02 ? 4 : r < 0.2 ? 3 : r < 2 ? 2 : r <= 25 ? 1 : 0
-  }
-  const left = Math.max(
-    Math.max(fmt(numMin, rangeDigits()).length, fmt(numMax, rangeDigits()).length) * 8 + 12,
-    40,
-  )
   const showNames = w >= 540 && lines.length > 1
   const right = w - (showNames ? 132 : 10),
-    top = 14,
+    top = 24,
     bottom = only ? 142 : height - 30
   const h = bottom + 30
+  const range = numMax - numMin + pad * 2
+  const n = range < 0.02 ? 4 : range < 0.2 ? 3 : range < 2 ? 2 : range <= 25 ? 1 : 0
+  const levels = (bottom < 108 ? [0, 2, 4] : [0, 1, 2, 3, 4]).map((i) => numMin - pad + (range * i) / 4)
+  const left = Math.max(40, ...levels.map((v) => fmt(v, n).length * 8 + 12))
   const byTime = last.ts > first.ts && window.every((f, i) => !i || f.ts > window[i - 1].ts)
   const x = (frame: Frame) =>
     left +
@@ -83,7 +79,6 @@ export function Chart({ frames, f, jump, base, only }: Props) {
       (byTime
         ? (frame.ts - first.ts) / (last.ts - first.ts)
         : (frame.seq - first.seq) / Math.max(1, last.seq - first.seq))
-  const range = numMax - numMin + pad * 2
   const y = (v: number) => bottom - ((v - numMin + pad) * (bottom - top)) / range
   const endpoints = labelPositions(
     values.flatMap((items, index) => {
@@ -93,7 +88,6 @@ export function Chart({ frames, f, jump, base, only }: Props) {
     top,
     bottom,
   )
-  const n = rangeDigits()
   function path(items: (Signal | undefined)[], target = false) {
     let p = "",
       start = true
@@ -116,13 +110,16 @@ export function Chart({ frames, f, jump, base, only }: Props) {
   const cursor = hover != null ? pick(hover) : f
   const canTarget = lines.some((s) => "role" in s && s.role === "track")
   const noteX = Math.max(left, Math.min(right - 64, x(cursor) - 32))
+  const tickLabel = (t: Frame) => (last.ts - first.ts < 10 ? "#" + t.seq : clock(t.ts))
+  const tickWidth = Math.max(tickLabel(first).length, tickLabel(last).length) * 8 + 4
   const labels = [
     ...new Set(Array.from({ length: ticks + 1 }, (_, i) => pick(left + (i * (right - left)) / ticks))),
   ].filter(
     (t, i, ticks) =>
       i === 0 ||
-      i === ticks.length - 1 ||
-      (x(t) - left > 78 && right - x(t) > 78 && x(t) - x(ticks[i - 1]) > 64),
+      (i === ticks.length - 1
+        ? right - left >= 2 * tickWidth
+        : Math.min(x(t) - left, right - x(t)) > tickWidth * 1.5 && x(t) - x(ticks[i - 1]) > tickWidth),
   )
   const Container = only ? "section" : Panel
   return (
@@ -165,7 +162,9 @@ export function Chart({ frames, f, jump, base, only }: Props) {
         {lines.map((s, i) => (
           <span className="row" key={s.id}>
             <i style={{ background: colors[i] }} />
-            {s.name}{" "}
+            <span className="truncate" title={s.name}>
+              {s.name}
+            </span>
             <b>
               {fmt(matching(cursor, s)?.value)} {s.unit}
             </b>
@@ -200,8 +199,7 @@ export function Chart({ frames, f, jump, base, only }: Props) {
             setHover(undefined)
           }}
         >
-          {(bottom < 108 ? [0, 2, 4] : [0, 1, 2, 3, 4]).map((i) => {
-            const v = numMin - pad + (range * i) / 4
+          {levels.map((v, i) => {
             return (
               <g key={i}>
                 <path d={"M" + left + " " + y(v) + "H" + right} className="gridline" />
@@ -219,7 +217,7 @@ export function Chart({ frames, f, jump, base, only }: Props) {
                 y={h - 6}
                 textAnchor={i === 0 ? "start" : i === labels.length - 1 ? "end" : "middle"}
               >
-                {last.ts - first.ts < 10 ? "#" + t.seq : clock(t.ts)}
+                {tickLabel(t)}
               </text>
             </g>
           ))}
@@ -251,9 +249,6 @@ export function Chart({ frames, f, jump, base, only }: Props) {
                 </text>
               </g>
             ))}
-          {base && base.seq >= first.seq && base.seq <= last.seq && (
-            <path className="baseline" d={"M" + x(base) + " 0V" + bottom} />
-          )}
           <path className="cursor" d={"M" + x(cursor) + " 0V" + bottom} />
           {lines.map((s, i) => {
             const a = matching(cursor, s)

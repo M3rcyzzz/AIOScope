@@ -1,0 +1,45 @@
+.flow .flow-links {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.flow .more.extent {
+  display: inline-flex;
+  white-space: normal;
+  height: auto;
+}
+.flow .ports .inlet {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr) fit-content(50%);
+}
+.flow .name small,
+.flow .outlet .between > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow .outlet .between > small {
+  max-width: 44%;
+}
+/* Keep the four inputs and three outputs aligned with their wires, even on short displays. */
+@container (min-width: 761px) {
+  .flow .inlet {
+    padding-block: var(--ds-space-0-5);
+  }
+  .flow .movement {
+    flex-wrap: nowrap;
+  }
+  .flow .movement > span:not(.sr-only),
+  .flow .movement > small {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .flow .movement > strong {
+    flex-shrink: 0;
+    max-width: 46%;
+  }
+}
+.chart .legend > span,
+.mini-chart .legend > span {
+  max-width: 100%;
+}
