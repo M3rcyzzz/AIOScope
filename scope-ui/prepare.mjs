@@ -33,6 +33,7 @@ for (const name of [
   "progress",
   "select",
   "slider",
+  "switch",
   "tabs",
   "separator",
 ]) {

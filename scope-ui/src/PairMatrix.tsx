@@ -28,9 +28,8 @@ export function PairingNote({ t }: { t: Points }) {
   if (!conflicts.length) return null
   return (
     <p className="warn" role="status">
-      请核对 {conflicts.slice(0, 3).join("、")}
-      {conflicts.length > 3 ? " 等" : ""}。M2.30M 训练时只标注跟踪 CV
-      的主配对，每行每列最多一项。多选或关联其他角色会超出这个约定。
+      {conflicts.slice(0, 3).join("、")}
+      {conflicts.length > 3 ? " 等" : ""} 超出 M2.30M 的跟踪 CV 一对一主配对约定。
     </p>
   )
 }
@@ -175,7 +174,6 @@ export function PairMatrix({ t, change }: { t: Points; change: (next: Partial<Po
           )}
         </div>
       </div>
-      <p>逐行勾选主要调节该 CV 的 MV。没有把握就留空，模型仍会使用该通道。</p>
       <div className="matrix-scroll">
         <Table aria-label="CV 与 MV 主配对，方向键移动，空格切换">
           <TableHeader>
@@ -204,12 +202,9 @@ export function PairMatrix({ t, change }: { t: Points; change: (next: Partial<Po
           </TableBody>
         </Table>
       </div>
-      <div className="row between wrap">
-        <small role="status">
-          已选 {counts} 组 · {rows.filter((x) => !x).length} 个 CV 未指定
-        </small>
-        <small>方向键移动，空格勾选或取消</small>
-      </div>
+      <span role="status">
+        已选 {counts} 组 · {rows.filter((x) => !x).length} 个 CV 未指定
+      </span>
       <PairingNote t={t} />
     </Panel>
   )

@@ -157,7 +157,6 @@ function Wizard({
             <h1>模型接口</h1>
             <AntTag theme="default">{create ? "新建" : "编辑"}</AntTag>
           </div>
-          <p className="context">选择协议、填写点表，启动后即可交付接入地址。</p>
         </div>
         {s.site && (
           <Button icon={<X />} variant="outline" disabled={pending} onClick={cancel}>
@@ -182,7 +181,7 @@ function Wizard({
       {live && (
         <div className="row between wrap notice">
           <p>
-            正在运行 {s.site?.site} / {s.site?.unit}。可以先填写草稿，发布前需停止当前服务。
+            {s.site?.site} / {s.site?.unit} 运行中，停止后可保存
           </p>
           <Button variant="outline" onClick={back}>
             前往现场运行
@@ -191,7 +190,7 @@ function Wizard({
       )}
       {moved && (
         <div className="row between wrap notice">
-          <p>其他操作已更换当前接口。请重新读取配置后编辑。</p>
+          <p>当前接口已更换，草稿已过期。</p>
           <Button variant="outline" onClick={cancel}>
             读取当前接口
           </Button>
@@ -287,31 +286,34 @@ function Wizard({
                     </>
                   )}
                 </div>
-                {!enabled ? (
+                {!enabled && (
                   <p role="alert" className="bad">
                     {s.missing.length
                       ? "缺少模型依赖，请安装 " + s.missing.join("、")
                       : "请选择或导入模型权重，也可以先启动数采。"}
                   </p>
-                ) : (
-                  <p>
-                    {mode === 0
-                      ? "加载并校验模型，预热通过后开放接口。启动时只观察。"
-                      : mode === 1
-                        ? "启动接口并记录原始工程量，不加载模型、不生成建议或控制指令。"
-                        : "保留配置，不监听端口。之后可从现场运行页启动。"}
-                  </p>
                 )}
-                {draft.model && <small>已限定模型指纹 {draft.model}</small>}
+                {draft.model && <p>限定模型指纹 {draft.model}</p>}
               </Panel>
               <Panel>
                 <div className="row between wrap">
                   <h2>
                     {draft.site} / {draft.unit}
                   </h2>
-                  <AntTag theme={draft.observe ? "default" : "warning"}>
-                    {draft.observe ? "仅观察，锁定下发" : "允许操作员手动启用"}
-                  </AntTag>
+                  <div className="row wrap">
+                    <AntTag theme={draft.observe ? "default" : "warning"}>
+                      {draft.observe ? "只读接入" : "允许下发"}
+                    </AntTag>
+                    <AntTag theme="default">
+                      {mode === 1
+                        ? "仅采集"
+                        : draft.replay
+                          ? "历史回放 · 影子模式锁定"
+                          : draft.observe
+                            ? "影子模式锁定"
+                            : "默认开启影子模式"}
+                    </AntTag>
+                  </div>
                 </div>
                 <div className="row context wrap">
                   <span>{baseAddress(draft)}</span>
@@ -321,6 +323,10 @@ function Wizard({
                   </span>
                   <i />
                   <span>周期 {draft.period} ms</span>
+                  <i />
+                  <span>
+                    {draft.keep ? "沿用凭据" : draft.kind === "external" ? "新 Broker 账号" : "签发新凭据"}
+                  </span>
                   <i />
                   <span>输入时效 {draft.age} ms</span>
                   <i />
@@ -366,14 +372,12 @@ function Wizard({
                     ))}
                   </div>
                 </details>
-                <Directory profile={test.site} />
-                <small>
-                  {draft.keep
-                    ? "沿用原有接入凭据。"
-                    : draft.kind === "external"
-                      ? "启动时将连接此 Broker，连接状态由运行页显示。"
-                      : "保存后请立即保管新凭据。旧地址或旧凭据可能失效。"}
-                </small>
+                <Directory profile={test.site} capture={mode === 1} />
+                {!draft.keep && draft.kind !== "external" && (
+                  <p role="status" className="warn">
+                    新凭据仅显示一次。{s.site && "旧地址或凭据可能失效。"}
+                  </p>
+                )}
                 {requiresConfirm && (
                   <label className="row confirm-input">
                     <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
@@ -412,7 +416,6 @@ function Wizard({
           )}
         </span>
         <div className="row wrap">
-          <small>第 {step + 1} 步，共 3 步</small>
           {step < 2 || (changed && !live) ? (
             <Button loading={pending} disabled={pending || moved} icon={<ArrowRight />} onClick={verify}>
               {step === 0 ? "下一步，填写点表" : step === 1 ? "校验并预览" : "重新校验"}
@@ -483,10 +486,7 @@ export function Interface({ feed, back }: { feed: Feed; back: () => void }) {
           back={back}
         />
       ) : (
-        <Empty
-          title="配置由推理机管理"
-          detail={s.siteError || "请使用 --interface-config 指定本机配置，或启用工作台配置权限。"}
-        />
+        <Empty title="配置由推理机管理" detail={s.siteError || "工作台未启用接口配置权限。"} />
       )}
       {result?.launchError && !secret && (
         <p role="alert" className="bad">

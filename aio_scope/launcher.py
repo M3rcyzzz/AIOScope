@@ -71,6 +71,8 @@ class Launcher:
         self.capabilities = managed.capabilities()
         self.upload = threading.Lock()
         self.lock = threading.RLock()
+        self.state_changed = threading.Condition(self.lock)
+        self.setting_pending = False
         self.proc = None
         self.closed = False
         self.job = {"phase": "idle"}
@@ -89,9 +91,7 @@ class Launcher:
                 self.profile_error = str(exc)
 
     def _public(self, profile):
-        if profile["environment"] != "field":
-            raise ValueError("现场运行需要 field 配置")
-        return site.public(profile)
+        return site.station_profile(profile)
 
     def start_mqtt(self, name, device, weights):
         """Optional boot into observation mode. Command authority is never persisted."""
@@ -134,7 +134,8 @@ class Launcher:
 
     def _remember(self):
         job = self.job
-        if (not self.editable or not self.profile or self.profile.get("origin") == "replay"
+        if (not self.editable or not self.profile or self.profile["environment"] != "field"
+                or self.profile.get("origin") == "replay"
                 or job.get("phase") != "running" or job.get("mode") not in ("mqtt", "http", "acquire")
                 or not job.get("mqtt", {}).get("online")):
             raise Conflict("请先启动在线接口，确认连接后再设置自动启动")
@@ -155,7 +156,7 @@ class Launcher:
             return
         try:
             plan = site.decode(site._read(self.boot, 4096))
-            if (not self.profile or self.profile.get("origin") == "replay"
+            if (not self.profile or self.profile["environment"] != "field" or self.profile.get("origin") == "replay"
                     or not isinstance(plan, dict) or plan.get("site") != self.profile["id"]):
                 raise Conflict()
             with self.lock:
@@ -380,6 +381,60 @@ class Launcher:
         finally:
             self.upload.release()
 
+    def _setting(self, body):
+        target = body["action"] == "target"
+        fields = ("id", "value") if target else ("active",)
+        if not site.keys(body, ("action", "revision", "site", "episode") + fields):
+            raise ValueError("操作参数无效")
+        state = self.job.get("mqtt", {})
+        if (not self.profile or body["site"] != self.profile["id"] or not body["episode"]
+                or body["episode"] != self.job.get("episode") or type(state.get("shadow")) is not bool):
+            raise Conflict("接口或会话已变化")
+        if target:
+            point, value = body["id"], body["value"]
+            site.target_channel(self.profile, point, value)
+            if (self.profile.get("origin") == "replay" or not state["online"] or state["armed"]
+                    or state["pending"] or state.get("targetPending")
+                    or not state.get("last", {}).get("cv", {}).get(point, {}).get("known")
+                    or state["block"] not in ("", "shadow_on", "observe_only", "no_permit")):
+                raise Conflict("暂不能调整 SP，请核对会话、下发状态和测量质量")
+            if value == state.get("targets", {}).get(point):
+                return {"job": self.job.copy()}
+            version = secrets.token_hex(12)
+            message = b"T" + encode(dict(id=point, value=value, epoch=state["epoch"], version=version))
+        else:
+            active = body["active"]
+            if type(active) is not bool:
+                raise ValueError("影子模式参数无效")
+            if not active:
+                if self.profile.get("delivery", "gated") != "gated" or self.profile.get("origin") == "replay":
+                    raise Conflict("只读接口或历史回放已锁定影子模式")
+                if not state["online"] or state["armed"] or state["pending"]:
+                    raise Conflict("接口离线、下发中或有指令在途")
+            if state["shadow"] == active:
+                return {"job": self.job.copy()}
+            if not active and not self.ops.record("shadow_off_requested", self.job, self.profile):
+                raise Conflict("操作记录不可用，保留影子模式")
+            message = b"H" if active else b"U" + state["epoch"].encode()
+        proc = self.proc
+        proc.stdin.write(message + b"\n")
+        proc.stdin.flush()
+        # Retire stale confirmations immediately. The worker owns the authoritative state.
+        self.revision = secrets.token_hex(12)
+        self.state_changed.wait_for(
+            lambda: self.proc is not proc or self.job.get("mqtt", {}).get("epoch") != state["epoch"],
+            timeout=3,
+        )
+        current = self.job.get("mqtt", {})
+        confirmed = current.get("targetVersion") == version if target else current.get("shadow") is active
+        if (self.proc is not proc or self.job.get("episode") != body["episode"]
+                or self.job["phase"] != "running" or not confirmed or current.get("armed")):
+            raise Conflict("变更未确认，请核对运行状态")
+        if target:
+            self.ops.record("target_follow" if value is None else "target_local", self.job, self.profile,
+                            point=point, target=value)
+        return {"job": self.job.copy()}
+
     def control(self, body):
         if not isinstance(body, dict):
             raise ValueError("请求格式错误")
@@ -416,11 +471,24 @@ class Launcher:
             elif action == "stop" and self.proc is not None and phase != "stopping":
                 self._stop()
                 self._forget()
+            elif action in ("shadow", "target") and self.proc and phase == "running" and self.job["mode"] in ("mqtt", "http"):
+                if self.setting_pending:
+                    raise Conflict("正在应用上一项操作")
+                self.setting_pending = True
+                try:
+                    return self._setting(body)
+                finally:
+                    self.setting_pending = False
             elif action in ("enable", "pause") and self.proc and phase == "running" and self.job["mode"] in ("mqtt", "http"):
                 state = self.job.get("mqtt", {})
                 if action == "enable":
                     if self.profile.get("delivery") == "observe":
                         raise Conflict("接口仅允许观察")
+                    if state.get("targets") and (not state.get("targetVersion")
+                                                 or body.get("targetVersion") != state["targetVersion"]):
+                        raise Conflict("请重新核对本地 SP")
+                    if self.setting_pending or state.get("shadow") is not False:
+                        raise Conflict("影子模式已锁定下发")
                     from .flight import _heartbeat
                     ready = self.health(_heartbeat(self.state / "flight.db"))["ready"]
                     if (not state.get("online") or state.get("armed") or state.get("pending") or state.get("block")
@@ -537,6 +605,12 @@ class Launcher:
                             if bool(current["online"]) != bool(old.get("online")):
                                 self.ops.record("connected" if current["online"] else "disconnected",
                                                 self.job, self.profile, reason=current.get("reason"))
+                            if (current.get("shadow") is not None and old.get("shadow") is not None
+                                    and current["shadow"] != old["shadow"]):
+                                self.ops.record("shadow_on" if current["shadow"] else "shadow_off",
+                                                self.job, self.profile)
+                            if current["epoch"] != old.get("epoch"):
+                                self.state_changed.notify_all()
                             if bool(current["armed"]) != bool(old.get("armed")):
                                 self.ops.record("enabled" if current["armed"] else "paused", self.job, self.profile,
                                                 reason=current.get("reason"))
@@ -546,6 +620,7 @@ class Launcher:
                 if proc is self.proc:
                     proc.stdin.close()
                     self.proc = None
+                    self.state_changed.notify_all()
                     if rc != 0 or not terminal:
                         terminal = "failed"
                         self.job.setdefault("error", f"推理进程异常退出（{rc}），请核对内存与模型环境")

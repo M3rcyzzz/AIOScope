@@ -51,12 +51,7 @@ function Model({ f, history, open }: { f: Frame; history: Frame[]; open: () => v
     .slice(-24)
     .map((item) => item.mv.reduce((best, x) => (Math.abs(x.move) > Math.abs(best) ? x.move : best), 0))
   return (
-    <Button
-      variant="ghost"
-      className="model"
-      onClick={open}
-      title="查看推理记录。柱高为每拍绝对值最大的归一化动作，保留方向"
-    >
+    <Button variant="ghost" className="model" onClick={open} title="查看本拍决策">
       <span className="model-name" title={f.model}>
         {f.model.split(" · ")[0]}
       </span>

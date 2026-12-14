@@ -46,27 +46,30 @@ export function TagDetail({ f, frames, jump, id, close }: { id: string; close: (
         only={id}
       />
       {"move" in s && k ? (
-        <>
-          <Grid
-            headers={["输入位置", "模型动作 × 单拍限速", "原始建议", "限幅建议", "下一拍输入", "与建议之差"]}
-            rows={[
-              [
-                fmt(s.value, 4),
-                delta(s.move, 4) + " × " + fmt(s.slew, 4),
-                fmt(k.raw, 4),
-                <b className={!k.valid ? "bad" : k.limited ? "warn" : ""}>
-                  {k.valid ? fmt(k.value, 4) : "动作无效"}
-                </b>,
-                fmt(subsequent, 4),
-                subsequent != null && k.value != null ? delta(subsequent - k.value, 4) : "—",
-              ],
-            ]}
-          />
-          <p>
-            位置范围为 {fmt(s.lo, 4)} 至 {fmt(s.hi, 4)} {s.unit}
-            。下一拍输入来自推理服务，无法据此确认现场是否执行。
-          </p>
-        </>
+        <Grid
+          headers={[
+            "输入位置",
+            "位置范围",
+            "模型动作 × 单拍限速",
+            "原始建议",
+            "限幅建议",
+            "下一拍输入",
+            "与建议之差",
+          ]}
+          rows={[
+            [
+              fmt(s.value, 4) + " " + s.unit,
+              fmt(s.lo, 4) + " – " + fmt(s.hi, 4),
+              delta(s.move, 4) + " × " + fmt(s.slew, 4),
+              fmt(k.raw, 4),
+              <b className={!k.valid ? "bad" : k.limited ? "warn" : ""}>
+                {k.valid ? fmt(k.value, 4) : "动作无效"}
+              </b>,
+              fmt(subsequent, 4),
+              subsequent != null && k.value != null ? delta(subsequent - k.value, 4) : "—",
+            ],
+          ]}
+        />
       ) : (
         "role" in s && (
           <Grid
@@ -87,10 +90,10 @@ export function TagDetail({ f, frames, jump, id, close }: { id: string; close: (
           />
         )
       )}
-      <p>
-        配置配对　{paired.map((pid) => signal(f, pid)?.name || pid).join("、") || "未指定"}
-        。配对只描述配置，不能说明因果关系。
-      </p>
+      <div className="row wrap">
+        <b>配置配对</b>
+        <span>{paired.map((pid) => signal(f, pid)?.name || pid).join("、") || "未指定"}</span>
+      </div>
     </Modal>
   )
 }
@@ -193,7 +196,7 @@ export function Variables({
         </Panel>
       )}
       {!cv.length && !mv.length && (
-        <Empty title="没有匹配的变量" detail="换个名称或位号试试，或清除筛选查看全部变量。">
+        <Empty title="没有匹配的变量">
           <Button variant="outline" onClick={() => search("")}>
             清除筛选
           </Button>
@@ -269,14 +272,7 @@ export function Log({ list, go }: { list: Entry[]; go: (e: Entry) => void }) {
         </Button>
       )}
       {!items.length && (
-        <Empty
-          title="暂无匹配事件"
-          detail={
-            filter === "全部"
-              ? "当前窗口没有记录到事件。可以切换实例或查看其他时段。"
-              : "当前窗口没有这类记录。"
-          }
-        >
+        <Empty title={filter === "全部" ? "当前窗口暂无事件" : "暂无匹配事件"}>
           {filter !== "全部" && (
             <Button variant="outline" onClick={() => set("全部")}>
               清除筛选
@@ -327,12 +323,7 @@ export function Health({
             ["运行 ID", f.run],
             ["模型", f.model],
             ["版本", f.version || "未提供"],
-            [
-              "数据坐标",
-              f.units === "normalized"
-                ? "无量纲 · 输入为相对目标的偏差，输出位置映射至 [−1, 1]"
-                : "工程值 · 单位由推理服务提供",
-            ],
+            ["数据坐标", f.units === "normalized" ? "无量纲 · 目标偏差 / 位置 [−1, 1]" : "工程值"],
             ["决策步长", elapsed(f.dt)],
             ["预计发送周期", elapsed(f.period)],
             ["缓存时段", clock(frames[0].ts, true) + " 至 " + clock(frames.at(-1)!.ts, true)],
@@ -348,7 +339,7 @@ export function Health({
         </dl>
       </Panel>
       <Panel>
-        <h2>推理调用耗时</h2>
+        <h2>主机推理调用耗时</h2>
         <div className="row wrap timing">
           <Spark frames={frames.slice(-120)} timing />
           {[0.5, 0.95, 1].map((p) => (
@@ -358,7 +349,6 @@ export function Health({
             </span>
           ))}
         </div>
-        <p>统计保留窗口内推理服务上报的主机调用耗时，未包含采集、发送与界面刷新。</p>
       </Panel>
     </div>
   )

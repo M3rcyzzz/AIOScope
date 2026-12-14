@@ -79,6 +79,8 @@ export type LaunchState = {
   operations?: {
     ms: number
     code: string
+    point?: string
+    target?: number | null
     site?: string
     unit?: string
     episode?: string
@@ -115,7 +117,7 @@ const actionNames: Record<string, string> = {
   autostart_off: "已取消自动启动",
   autostart_restored: "已恢复服务，仅观察",
   autostart_failed: "自动启动被阻止",
-  profile_saved: "已保存现场配置",
+  profile_saved: "已保存接口配置",
   model_imported: "已导入权重",
   acquire_requested: "请求启动采集",
   load_requested: "请求加载模型",
@@ -123,6 +125,11 @@ const actionNames: Record<string, string> = {
   stop_requested: "请求停止",
   enable_requested: "请求启用下发",
   pause_requested: "请求暂停下发",
+  target_local: "调整 SP",
+  target_follow: "恢复跟随",
+  shadow_on: "影子模式已开启",
+  shadow_off: "影子模式已关闭",
+  shadow_off_requested: "正在关闭影子模式",
   ready: "模型已预热",
   running: "服务已启动",
   connected: "MQTT 已连接",
@@ -241,7 +248,7 @@ function Details({
       )}
       {issue && (
         <p className="warn" role="alert">
-          本次记录可能不完整。请核对采集状态和记录缺口。
+          本次记录可能不完整。
         </p>
       )}
     </>
@@ -299,7 +306,7 @@ function Details({
           {job.stage ? stages[job.stage] : "初始化模型环境"}
         </div>
       )}
-      {job.phase === "stopping" && <p role="status">正在等待本拍完成并写入剩余记录。</p>}
+      {job.phase === "stopping" && <p role="status">正在写入剩余记录</p>}
       {warnings}
       {job.fingerprint && (
         <dl className="launch-metrics">
@@ -566,11 +573,6 @@ export function Launcher({
       {monitor && !live && (
         <Panel>
           <h2>{job.phase === "failed" ? "服务异常" : "等待服务启动"}</h2>
-          <p>
-            {job.phase === "failed"
-              ? "请通知操作员检查运行记录。"
-              : "采集或推理启动后，当前状态和趋势会在这里更新。"}
-          </p>
         </Panel>
       )}
       {(error || trouble || state.missing.length > 0) && (
@@ -579,9 +581,7 @@ export function Launcher({
           <span>
             {error ||
               trouble ||
-              (!state.mqttMissing
-                ? "可直接启动现场采集。加载 M2 / M3 或生成训练片段需要安装 PyTorch 和 NumPy。"
-                : "当前 Python 环境缺少 " + state.missing.join("、") + "，请使用模型环境启动 Scope。")}
+              "缺少 " + state.missing.join("、") + (state.mqttMissing ? "" : " · 仅支持采集")}
           </span>
           {error && (
             <Button variant="ghost" onClick={() => fail("")}>
@@ -666,7 +666,7 @@ export function Launcher({
             )}
             {hiddenSelection && (
               <div className="row between">
-                <p>请选择搜索结果中的模型</p>
+                <span role="status">已选模型不在筛选结果中</span>
                 <Button variant="ghost" onClick={() => search("")}>
                   清除筛选
                 </Button>
@@ -706,18 +706,11 @@ export function Launcher({
                 ) : (
                   <div className="launch-blank">
                     <FileBox />
-                    <span>
-                      {state.importLimit
-                        ? "拖入已发布的 M2 / M3 权重文件，或从模型目录加载"
-                        : "将已发布的 M2 / M3 权重放入模型目录后刷新"}
-                    </span>
-                    <small>.pt · .pth · .ckpt</small>
+                    <span>{state.importLimit ? "拖入 M2 / M3 权重" : "模型目录为空"}</span>
                   </div>
                 ))}
             </div>
-            {state.more > 0 && (
-              <p className="warn">只列出最近更新的 256 个文件，还有 {state.more} 个文件未展示。</p>
-            )}
+            {state.more > 0 && <p className="warn">仅显示最近 256 个文件 · 另有 {state.more} 个</p>}
             <div className="model-path">
               <Folder />
               <CopyText value={state.directory} label="复制模型目录" />
@@ -732,7 +725,11 @@ export function Launcher({
                   label="运行方式"
                   options={[
                     state.site
-                      ? (state.site.origin === "replay" ? "历史回放" : "现场推理") +
+                      ? (state.site.origin === "replay"
+                          ? "历史回放"
+                          : state.site.environment === "bench"
+                            ? "本机联调"
+                            : "现场推理") +
                         " · " +
                         (state.site.transport === "http"
                           ? state.site.broker.tls
@@ -768,19 +765,6 @@ export function Launcher({
                 />
               </label>
             </div>
-            {!selected ? (
-              <p>
-                {field
-                  ? "接入现场接口后可先采集数据。启动推理前，请选择已发布的 M2 / M3 权重。"
-                  : "请选择已发布的 M2 / M3 权重。"}
-              </p>
-            ) : (
-              <p>
-                {field
-                  ? "「仅加载」会校验并预热模型。「加载并启动」还会接收观测并开始推理。"
-                  : "启动后等待同一用户的本机请求。服务只返回建议，回执由调用方提供。"}
-              </p>
-            )}
           </Panel>
         </div>
       )}
@@ -847,6 +831,12 @@ export function Launcher({
                 <div className="row wrap">
                   <small>{new Date(op.ms).toLocaleString("zh-CN", { hour12: false })}</small>
                   <b>{actionNames[op.code] || op.code}</b>
+                  {op.point && (
+                    <span className="mqtt-name">
+                      {op.point}
+                      {op.target != null ? " → " + op.target : ""}
+                    </span>
+                  )}
                   {op.reason && reasons[op.reason] && <span>{reasons[op.reason]}</span>}
                 </div>
                 <div className="row context wrap">
@@ -917,7 +907,7 @@ export function Launcher({
       {file && (
         <Modal
           title="导入权重"
-          description="请只导入来源可信的 M2 / M3 权重。文件将保存在推理机上，导入后需手动加载。"
+          description="仅导入来源可信的 M2 / M3 权重。"
           close={() => {
             if (!pending) setFile(undefined)
           }}
@@ -942,13 +932,21 @@ export function Launcher({
       )}
       {stop && (
         <Modal
-          title={acquiring ? "停止现场采集？" : field ? "停止现场推理服务？" : "停止本机推理服务？"}
+          title={
+            state.site?.environment === "bench" && field
+              ? "停止本机联调？"
+              : acquiring
+                ? "停止现场采集？"
+                : field
+                  ? "停止现场推理服务？"
+                  : "停止本机推理服务？"
+          }
           description={
             acquiring
-              ? "停止后将关闭接口，已写入的观测记录会保留。"
+              ? "接口将关闭，已采集记录保留。"
               : field
-                ? "停止后不再接收观测或发送新指令。已发出的指令无法撤回，尚未收到的回执可能无法记录。"
-                : "客户端将无法继续请求此实例。停止后会写入剩余记录并释放模型。"
+                ? "接口将关闭。已发送的指令无法撤回，未到达的回执可能丢失。"
+                : "本机客户端将无法继续请求此实例。"
           }
           close={() => confirmStop(undefined)}
         >

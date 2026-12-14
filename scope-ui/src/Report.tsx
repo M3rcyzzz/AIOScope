@@ -42,6 +42,8 @@ const pages = ["决策时间线", "单步数据", "模型与通道"]
 const icons = [Activity, Braces, Cpu]
 type Channels = ReturnType<typeof channels>
 
+const onlyAdvice = (r: Step) => !r.applied && !r.sent && (r.reason === "scope_shadow" || r.mode === "shadow")
+
 function Stats({ data }: { data: Recording }) {
   const { rows, first, last } = data
   const total = last - first + 1
@@ -51,7 +53,7 @@ function Stats({ data }: { data: Recording }) {
     .sort((a, b) => a - b)
   const ack = rows.filter((r) => r.applied).length
   const unconfirmed = rows.filter((r) => r.sent && !r.applied).length
-  const shadowOnly = rows.every((r) => r.mode === "shadow" && !r.applied && !r.sent)
+  const shadowOnly = rows.every(onlyAdvice)
   const changed = rows.filter((r) => r.flags["服务调整"] || r.flags["执行差异"]).length
   const poor = rows.filter((r) =>
     ["质量异常", "测量缺失", "测量未更新", "回执质量异常", "非有限值"].some((k) => r.flags[k]),
@@ -69,75 +71,61 @@ function Stats({ data }: { data: Recording }) {
           "有执行回执",
           ack,
           "步",
-          shadowOnly
-            ? "影子模式，仅生成建议"
-            : unconfirmed
-              ? unconfirmed + " 步已发送未确认"
-              : ack === rows.length
-                ? "每步均有回执"
-                : "未见缺失的执行回执",
+          shadowOnly ? "影子模式" : unconfirmed ? unconfirmed + " 步已发送未确认" : "",
         ],
-        ["动作有差异", changed, "步", "建议、发送与回执对照"],
+        ["动作有差异", changed, "步"],
         ["数据质量异常", poor, "步", rows.length - times.length + " 步推理异常"],
-        ["推理耗时 P95", fmt(times[Math.ceil(times.length * 0.95) - 1], 2), "ms", "主机调用计时"],
+        ["推理耗时 P95", fmt(times[Math.ceil(times.length * 0.95) - 1], 2), "ms"],
       ].map(([label, value, unit, hint]) => (
         <div key={label}>
           <dt>{label}</dt>
           <dd>
             <strong>{value}</strong> {unit}
           </dd>
-          <dd>{hint}</dd>
+          {hint && <dd>{hint}</dd>}
         </div>
       ))}
     </dl>
   )
 }
 
-function explain(r: Step, { cv, mv }: Channels, selected: number) {
+function stepStatus(r: Step, { cv, mv }: Channels, selected: number) {
   if (r.error) return r.error
   const f = r.flags
   const adjustment = f["服务调整"]
   const difference = f["执行差异"]
   if (adjustment?.length) {
     const i = adjustment.includes(selected) ? selected : adjustment[0]
-    return (
-      mv.labels[i] + "的模型建议为 " + fmt(r.proposed?.[i], 4) + "，服务发送了 " + fmt(r.sent?.[i], 4) + "。"
-    )
+    return mv.labels[i] + " · 建议 " + fmt(r.proposed?.[i], 4) + " → 发送 " + fmt(r.sent?.[i], 4)
   }
   if (difference?.length) {
     const i = difference.includes(selected) ? selected : difference[0]
     return (
       mv.labels[i] +
-      "的执行回执为 " +
-      fmt(r.applied?.[i], 4) +
-      "，与" +
-      (r.sent ? "发送值" : "模型建议") +
-      "不同。"
+      (r.sent ? " · 发送 " : " · 建议 ") +
+      fmt((r.sent || r.proposed)?.[i], 4) +
+      " → 回执 " +
+      fmt(r.applied?.[i], 4)
     )
   }
-  if (f["测量缺失"]) return f["测量缺失"].map((i) => cv.labels[i]).join("、") + "缺测，曲线在此处断开。"
-  if (f["回执标识不符"] || f["反馈维度不符"]) return "反馈与本次请求不匹配，已从动作对照中排除。"
-  if (f["设定变更"]) {
+  if (f["测量缺失"]?.length) return f["测量缺失"].map((i) => cv.labels[i]).join("、") + " · 缺测"
+  if (f["回执标识不符"] || f["反馈维度不符"]) return "回执不匹配 · 已排除"
+  if (f["设定变更"]?.length) {
     const i = f["设定变更"][0]
     return (
       cv.labels[i] +
-      "的设定从 " +
+      " · 目标 " +
       fmt(r.cv_prev_target?.[i], 4) +
-      " 调整至 " +
+      " → " +
       fmt(r.cv_target?.[i], 4) +
-      "。"
+      " " +
+      cv.unit(i)
     )
   }
-  return (
-    r.applied_context?.reason ||
-    r.sent_context?.reason ||
-    r.reason ||
-    (r.applied
-      ? "推理服务提供了执行回执。"
-      : !r.sent && r.mode === "shadow"
-        ? "影子模式仅生成建议，无需执行回执。"
-        : "没有执行回执，无法确认建议是否被采纳。")
+  const reason = [r.applied_context?.reason, r.sent_context?.reason, r.reason].find(
+    (v) => v && v !== "scope_shadow",
   )
+  return reason || (r.applied ? "已收到执行回执" : onlyAdvice(r) ? "仅建议" : "执行未确认")
 }
 
 function Facts({ pairs }: { pairs: [string, ReactNode][] }) {
@@ -164,7 +152,7 @@ function ChannelsView({ r, names }: { r: Step; names: Channels }) {
       <section>
         <h2>受控变量</h2>
         <Grid
-          headers={["通道", "测量", "设定", "下界", "上界", ...(r.surprise ? ["预测偏差"] : []), "单位"]}
+          headers={["通道", "测量", "设定", "下界", "上界", ...(r.surprise ? ["M3 预测偏差"] : []), "单位"]}
           rows={names.cv.labels.map((name, i) => {
             const v = reading(r, i, 0)
             return [
@@ -180,7 +168,7 @@ function ChannelsView({ r, names }: { r: Step; names: Channels }) {
         />
       </section>
       <section>
-        <h2>操纵变量</h2>
+        <h2>操纵变量 · 归一化动作</h2>
         <Grid
           headers={["通道", "模型建议", "服务发送", "执行回执", "下步观测位移", "当前位置", "位置单位"]}
           rows={names.mv.labels.map((name, i) => {
@@ -197,9 +185,6 @@ function ChannelsView({ r, names }: { r: Step; names: Channels }) {
           })}
         />
       </section>
-      <small>
-        前四项动作以单步变化限幅为单位，位置使用通道单位。{r.surprise && "预测偏差来自 M3 内部编码。"}
-      </small>
     </>
   )
 }
@@ -471,7 +456,9 @@ function ReportView({ data }: { data: Recording }) {
                   />
                 </>
               ) : (
-                <p className="flight-filter">当前窗口没有识别到事件。</p>
+                <div className="flight-filter" role="status">
+                  暂无事件
+                </div>
               )}
             </>
           )}
@@ -578,7 +565,6 @@ function ReportView({ data }: { data: Recording }) {
                     cv={{ ...names.cv, index: cv, select: setCV }}
                     mv={{ ...names.mv, index: mv, select: setMV }}
                   />
-                  <small>横轴为原始步号。点击曲线或按左右方向键选步，空白处表示没有连续读数。</small>
                 </Panel>
                 <Panel className="flight-aside">
                   <div className="flight-selected">
@@ -595,10 +581,10 @@ function ReportView({ data }: { data: Recording }) {
                         ))}
                       </div>
                     )}
-                    <p>{explain(r, names, mv)}</p>
+                    <span className={r.error ? "bad" : ""}>{stepStatus(r, names, mv)}</span>
                   </div>
                   <section>
-                    <h3>{names.mv.labels[mv] || "操纵变量"} · 动作对照</h3>
+                    <h3>{names.mv.labels[mv] || "操纵变量"} · 归一化动作</h3>
                     <Facts
                       pairs={[
                         ["模型建议", fmt(actions.proposed, 6)],
@@ -614,7 +600,8 @@ function ReportView({ data }: { data: Recording }) {
                     <Facts
                       pairs={[
                         ["请求", r.rid || "—"],
-                        ["运行模式", modes[r.mode]],
+                        ["接入端模式", r.mode === "shadow" ? "接入端影子" : modes[r.mode]],
+                        ["本地影子", r.reason === "scope_shadow" ? "已开启" : null],
                         ["数据质量", quality[r.quality]],
                         ["调用耗时", fmt(r.ms, 3) + " ms"],
                         ["批号", r.batch],
@@ -669,9 +656,6 @@ function ReportView({ data }: { data: Recording }) {
             </div>
           )}
           {page === 2 && <Metadata data={data} />}
-          <small className="flight-foot">
-            回执由推理服务提供。下步观测位移由相邻位置计算，不能证明设备执行了建议。报告只含所选时间窗和批次通道，完整精度以原始记录为准。
-          </small>
         </div>
       </SidebarInset>
       {help && (
@@ -683,7 +667,7 @@ function ReportView({ data }: { data: Recording }) {
             横轴采用记录里的原始步号。测量缺失、时间异常、工况切换和记录缺口会断开对应曲线。区域上下界用阈值线表示。
           </p>
           <p>
-            建议、发送、执行回执和下步观测位移以单步变化限幅为单位。
+            建议、发送、执行回执和下步观测位移以单步变化限幅为单位。下步观测位移由相邻位置计算，不能代替执行回执。
             {data.runtime.arch !== "aio_m2_omniplan" && "预测偏差来自 M3 内部编码，单独出现时无法判断故障。"}
             推理 P95 排除失败调用，计时没有强制同步 GPU。
           </p>

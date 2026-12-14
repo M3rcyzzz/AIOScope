@@ -262,7 +262,7 @@ function ImportPanel({
       <Textarea
         id="scope-interface-json"
         className="code-area"
-        placeholder="粘贴 v1 现场接口配置，或包含 profile 的接入资料"
+        placeholder="脱敏 v1 接口 JSON 或含 profile 的接入资料"
         value={raw}
         spellCheck={false}
         disabled={loading}
@@ -288,14 +288,12 @@ function ImportPanel({
             {baseAddress(d)} · {d.prefix} · {d.cv.length} CV · {d.mv.length} MV ·{" "}
             {d.pairs.flat().filter(Boolean).length} 组配对
           </p>
-          <p>
-            将替换当前草稿的连接、点表和配对，仅观察，锁定下发。
-            {d.kind === "external" ? "请在页面上另填 Broker 账号和密码。" : "保存前请核对接入凭据。"}
+          <p className="warn">
+            连接、点表和配对将被替换，权限重置为只读接入。
+            {d.kind === "external" && "需重新填写 Broker 凭据。"}
           </p>
         </div>
-      ) : (
-        <small>仅导入公开配置。请移除账号、密码、密钥和本机文件路径。</small>
-      )}
+      ) : null}
       <div className="row wrap end">
         <Button variant="outline" onClick={close}>
           取消
@@ -325,18 +323,14 @@ function ExportPanel({ draft, blank }: { draft: Draft; blank: boolean }) {
   } catch (e) {
     return (
       <p role="alert" className="bad">
-        {(e as Error).message.replace(/。$/, "")}。补齐后可复制当前配置，也可先使用空白模板。
+        {(e as Error).message}
       </p>
     )
   }
   const name = blank ? "接口 JSON 模板" : "当前配置"
   return (
     <div className="stack">
-      <small>
-        {blank
-          ? "模板沿用所选协议。请补齐空字符串和 null。跟踪点的 tol 为单侧精度。若与 scale 相同，可省略 tol。"
-          : "只包含连接参数、点表和配对，权限重置为仅观察。账号、密码和回放备注均已移除。"}
-      </small>
+      {!blank && <span>只读接入 · 不含凭据和回放备注</span>}
       <Textarea
         className="code-area"
         aria-label={blank ? name : "当前配置 JSON"}
@@ -379,7 +373,7 @@ export function InterfaceJson({ draft, apply }: { draft: Draft; apply: (d: Draft
         导出 JSON
       </Button>
       {tab && (
-        <Modal wide title="接口 JSON" description="导入只修改草稿，不会发布或启动服务。" close={close}>
+        <Modal wide title="接口 JSON" close={close}>
           <CnTabs
             className="interface gap-4"
             value={tab}

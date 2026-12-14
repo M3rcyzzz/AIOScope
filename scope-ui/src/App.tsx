@@ -126,7 +126,7 @@ function SidebarNav({
             return (
               <SidebarMenuItem key={label}>
                 <SidebarMenuButton
-                  tooltip={current ? label : "收到首拍推理记录后可查看"}
+                  tooltip={current ? label : "等待首拍推理记录"}
                   aria-label={label}
                   isActive={page === i}
                   disabled={!current}
@@ -255,7 +255,6 @@ function Gate({ feed, help }: { feed: Feed; help: () => void }) {
       >
         <LockKeyhole />
         <h2>连接 AIO Scope</h2>
-        <p>输入推理机上的访问令牌。令牌仅在当前页面有效。</p>
         <div className="field">
           <label htmlFor="access-token">访问令牌</label>
           <Input
@@ -322,7 +321,6 @@ function Gate({ feed, help }: { feed: Feed; help: () => void }) {
     <div className="empty">
       <Radio />
       <h2>{run ? "本次会话暂无可展示的决策" : feed.info.warning ? "暂时无法读取记录" : "等待首个推理包"}</h2>
-      {!feed.info.replay && <p>已连接观测服务。收到推理记录后将自动显示。</p>}
       {feed.info.flight && <Recorder info={feed.info} run={run} />}
       {!!feed.info.rejected && (
         <span className="warn">服务已拒收 {feed.info.rejected} 包，请检查数据格式。</span>
@@ -488,6 +486,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
     ? "连接中断"
     : info.replay
       ? info.source === "simulation" ||
+        f.trace?.launch?.http?.environment === "bench" ||
         f.trace?.launch?.mqtt?.environment === "bench" ||
         f.trace?.launch?.mode === "simulation" ||
         f.trace?.context.phase === "scope.hflash"
@@ -694,7 +693,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             </b>
             <span title={clock(f.ts, true)}>{clock(f.ts)}</span>
           </div>
-          <div className="timeline" title="按拍定位 · 短线为干预，长线为手工标记">
+          <div className="timeline" title="回放时间轴">
             <div className="track">
               {frames.map((t, i) =>
                 marks.has(t.seq) ? (
@@ -747,7 +746,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
       {modal === "note" && (
         <Modal
           title={"标记第 " + f.seq + " 拍"}
-          description={clock(f.ts, true) + " · 标记仅保留至刷新或切换实例。导出 JSON 可连同标记一起回放。"}
+          description={clock(f.ts, true) + " · 刷新或切换实例会清除标记"}
           close={close}
         >
           <div className="field">
@@ -780,7 +779,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
       {modal === "export" && (
         <Modal
           title="导出推理记录"
-          description="文件包含模型和工艺数据，请保存在可信位置。"
+          description="含模型与工艺数据，请妥善保管。"
           close={() => !saving && close()}
         >
           <div className="stack">
@@ -830,16 +829,18 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                   ))}
               </div>
             </div>
-            <p>
-              {clip.length} 拍，{clipNotes.length} 条标记。
-              {format === "zip"
-                ? "下载时从日志提取原始记录、报告与校验清单，不含浏览器标记。限单样本、240 步和 16 MiB 原始事件。"
-                : format === "html"
-                  ? "内含交互工作台，离线打开即可回放。文件未加密。"
-                  : format === "json"
-                    ? "保留所选记录的原始数据与标记。"
-                    : "按变量展开，便于用表格软件分析。"}
-            </p>
+            <div className="row context wrap" role="status">
+              <span>{clip.length} 拍</span>
+              <i />
+              <span>{format === "zip" ? "不含标记" : clipNotes.length + " 条标记"}</span>
+              {format === "zip" && (
+                <>
+                  <i />
+                  <span>上限 240 步 · 16 MiB</span>
+                </>
+              )}
+              {format === "html" && <span className="warn">未加密</span>}
+            </div>
             {format === "zip" && (tooLarge || !canPack) && (
               <p className="warn">
                 {tooLarge ? "所选范围超过 240 步，请选择当前拍。" : "当前无法访问原始记录，请选择其他格式。"}
@@ -866,6 +867,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                     info.source === "simulation" ||
                     clip.some(
                       (item) =>
+                        item.trace?.launch?.http?.environment === "bench" ||
                         item.trace?.launch?.mqtt?.environment === "bench" ||
                         item.trace?.launch?.mode === "simulation" ||
                         item.trace?.context.phase === "scope.hflash",
@@ -902,9 +904,7 @@ function RunInfo({ info, frames }: { info: State; frames: Frame[] }) {
   const run = info.runs.find((r) => r.run === f.run)
   return (
     <details className="workspace-fold">
-      <summary>
-        运行信息 <small>采集状态、记录缺口与推理耗时</small>
-      </summary>
+      <summary>运行信息</summary>
       <div className="stack">
         {info.flight && <Recorder info={info} run={run} />}
         <Health f={f} frames={frames} demo={info.demo} replay={info.replay} rejected={info.rejected} />

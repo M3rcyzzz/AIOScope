@@ -230,7 +230,14 @@ def exercise(api, call, site, infer, control):
                   "重复观测推进了模型或重复下发")
         if control and seq == 0:
             state = api()["launcher"]
-            api("launcher", dict(action="enable", revision=state["revision"], site=site["id"], episode=episode))
+            target = dict(site=site["id"], episode=episode)
+            check(state["job"]["mqtt"]["shadow"], "新会话未默认开启影子模式")
+            api("launcher", dict(action="enable", revision=state["revision"], **target), expected=409)
+            api("launcher", dict(action="shadow", active=False, revision=state["revision"], **target))
+            state = api()["launcher"]
+            link = state["job"]["mqtt"]
+            check(not link["shadow"] and not link["armed"], "退出影子模式后应等待独立授权")
+            api("launcher", dict(action="enable", revision=state["revision"], **target))
             wait(lambda: api()["launcher"]["job"]["mqtt"]["armed"], "联调实例未进入允许下发状态")
         if control and seq == 1:
             cmd = out["command"]

@@ -35,6 +35,15 @@ def number(x):
     return type(x) in (float, int) and abs(x) <= 1e15 and math.isfinite(x)
 
 
+def target_channel(profile, point, value):
+    channel = next((r for r in profile["cv"] if r["id"] == point and r["role"] == "track"), None)
+    if not channel:
+        raise ValueError("只能调整跟踪 CV 的设定值")
+    if value is not None and not (number(value) and channel["min"] <= value <= channel["max"]):
+        raise ValueError(f"SP 范围 {channel['min']} 至 {channel['max']} {channel['unit']}")
+    return channel
+
+
 def text(x, size=64):
     return isinstance(x, str) and 0 < len(x) <= size and x.isprintable() and x.strip() == x
 
@@ -182,6 +191,18 @@ def read_profile(path):
         return validate(decode(_read(path, MAX_PROFILE)))
     except OSError as exc:
         raise ValueError("无法读取接口配置，请检查路径和权限") from exc
+
+
+def station_profile(p):
+    """Apply launcher restrictions to a validated profile again in the worker."""
+    if p["environment"] == "bench":
+        require(p["site"] == "bench" and p.get("managed") is True
+                and p["broker"]["host"] == "127.0.0.1" and p["broker"]["tls"] is True
+                and p.get("origin", "live") == "live",
+                "本机联调仅支持 Scope 托管的 127.0.0.1 TLS 在线接口")
+    else:
+        require(p["environment"] == "field", "请选择有效的接口环境")
+    return public(p)
 
 
 def public(p):

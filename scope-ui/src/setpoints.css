@@ -1,0 +1,31 @@
+.sp-targets {
+  display: grid;
+  gap: var(--ds-stack-tight);
+  font-variant-numeric: tabular-nums;
+}
+.sp-targets .table-scroll td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sp-targets[data-expanded="false"] .table-scroll {
+  max-height: none;
+}
+@container (min-width: 449px) {
+  .sp-targets table {
+    table-layout: fixed;
+    width: 100%;
+  }
+  .sp-targets .table-scroll :is(th, td) {
+    padding-inline: var(--ds-space-2);
+    white-space: normal;
+  }
+  .sp-targets .table-scroll :is(th, td):last-child {
+    text-align: end;
+    width: calc(var(--ds-space-8) * 3);
+  }
+}
+@container (max-width: 448px) {
+  .sp-targets .table-scroll td:has(button)::before {
+    content: none;
+  }
+}

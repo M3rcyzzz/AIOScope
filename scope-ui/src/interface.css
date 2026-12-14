@@ -68,8 +68,7 @@
   text-align: left;
   white-space: normal;
   height: auto;
-  padding: var(--ds-stack);
-  gap: var(--ds-space-2);
+  padding: var(--ds-space-3) var(--ds-stack);
 }
 .interface .method .row > svg:nth-child(3) {
   margin-left: auto;
@@ -80,9 +79,6 @@
 }
 .interface .method b {
   font: var(--ds-label);
-}
-.interface .method small {
-  white-space: normal;
 }
 .interface .connection-preview,
 .interface .notice,
@@ -204,9 +200,6 @@
     flex-direction: column;
     justify-content: center;
   }
-  .interface .setup-footer small {
-    display: none;
-  }
   .interface .directory-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -221,10 +214,6 @@
 .interface .pair-panel {
   gap: var(--ds-space-3);
 }
-.interface .point-panel > p,
-.interface .pair-panel > p:not(.warn) {
-  font: var(--ds-body-sm);
-}
 .interface .point-row + .point-row {
   border-top: 1px solid var(--border);
   padding-top: var(--ds-space-3);
@@ -233,17 +222,15 @@
 .interface .advanced-fields {
   display: grid;
   gap: var(--ds-space-3);
-  grid-template-columns: minmax(3rem, auto) minmax(0, 1.55fr) minmax(0, 1.15fr) minmax(0, 1fr) repeat(
-      2,
-      minmax(0, 1fr)
-    ) minmax(0, 1.4fr) var(--ds-control-sm);
+  grid-template-columns:
+    minmax(3rem, auto) minmax(0, 1.55fr) minmax(0, 1.15fr) minmax(0, 1fr) repeat(2, minmax(0, 1fr))
+    minmax(0, 1.4fr) var(--ds-control-sm);
   align-items: start;
 }
 .interface .point-grid.mv {
-  grid-template-columns: minmax(3rem, auto) minmax(0, 1.55fr) minmax(0, 1.15fr) repeat(
-      2,
-      minmax(0, 1fr)
-    ) minmax(0, 1.55fr) minmax(0, 1fr) var(--ds-control-sm);
+  grid-template-columns:
+    minmax(3rem, auto) minmax(0, 1.55fr) minmax(0, 1.15fr) repeat(2, minmax(0, 1fr))
+    minmax(0, 1.55fr) minmax(0, 1fr) var(--ds-control-sm);
 }
 .interface .point-field .point-label {
   font: var(--ds-label);
@@ -316,9 +303,6 @@
 }
 .interface .advanced-fields button {
   justify-self: start;
-}
-.interface .point-advanced p {
-  font: var(--ds-caption);
 }
 .interface .matrix-scroll {
   overflow: auto;

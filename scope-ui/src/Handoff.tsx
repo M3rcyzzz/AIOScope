@@ -15,7 +15,7 @@ import {
 } from "lucide-react"
 import { AntTag, Button, Choice, Grid, Input, Modal, Panel, Tool } from "./ui"
 import { downloadBlob } from "./data"
-import { channelNames, Topic, type Profile, reasons } from "./Mqtt"
+import { channelNames, Topic, type Profile, reasons, outputStatus } from "./Mqtt"
 import type { useFeed } from "./useFeed"
 import { baseAddress, initial, pointJSON, type Reply, type Setup } from "./interfaceModel"
 import { saveTable } from "./PointTable"
@@ -33,12 +33,7 @@ export function Credential({ result, close }: { result: Reply; close: () => void
   const secret = credential?.token ?? credential?.password ?? ""
   const address = baseAddress(initial(site))
   return (
-    <Modal
-      wide
-      title="保存接入凭据"
-      description="凭据仅展示一次。请存入凭据管理器，遗失后需重新签发。接入资料中不含此密钥。"
-      close={() => setWarning(true)}
-    >
+    <Modal wide title="保存接入凭据" close={() => setWarning(true)}>
       <div className="stack interface">
         <div className="row wrap">
           <KeyRound />
@@ -46,6 +41,7 @@ export function Credential({ result, close }: { result: Reply; close: () => void
             {site.site} / {site.unit}
           </b>
           <span>{address}</span>
+          <AntTag theme="warning">凭据仅显示一次</AntTag>
         </div>
         {result.launchError && (
           <p role="alert" className="bad">
@@ -57,7 +53,7 @@ export function Credential({ result, close }: { result: Reply; close: () => void
             MQTT 用户名 <b>{credential.username}</b> · 一个执行端连接
           </p>
         ) : (
-          <p>请求头使用 Authorization: Bearer &lt;令牌&gt;</p>
+          <p>Authorization: Bearer &lt;令牌&gt;</p>
         )}
         <div className="row">
           <Input
@@ -92,10 +88,9 @@ export function Credential({ result, close }: { result: Reply; close: () => void
             剪贴板不可用，请先显示凭据，再手动复制。
           </small>
         )}
-        <small>请通过安全渠道交付。接入凭据不能登录工作台或启用控制。</small>
         {warning && (
           <p className="warn" role="alert">
-            请先保存凭据，再点击“我已保存”。关闭后无法再次查看。
+            关闭后无法再次查看，遗失需重新签发。
           </p>
         )}
         <div className="row between wrap">
@@ -151,18 +146,18 @@ export function Directory({ profile: p, capture = false }: { profile: Profile; c
               {locked
                 ? capture
                   ? "仅采集 · 停用"
-                  : "仅观察 · 停用"
+                  : "只读 · 停用"
                 : http
                   ? k === "observation"
                     ? capture
-                      ? "返回接收状态"
-                      : "同步返回结果"
+                      ? "接收状态"
+                      : "同步响应"
                     : k === "control"
-                      ? "只允许暂停"
+                      ? "仅暂停"
                       : k === "status"
-                        ? "先读取会话"
+                        ? "会话状态"
                         : k === "ack"
-                          ? "由执行端确认"
+                          ? "执行回执"
                           : "OpenAPI"
                   : k === "status"
                     ? "QoS 1 · 保留"
@@ -226,17 +221,6 @@ function Examples({ setup, capture }: { setup: Setup; capture: boolean }) {
           <CopyButton value={text} label="复制示例" />
         </div>
       </div>
-      <small>
-        {index === 0
-          ? http
-            ? "先将接入令牌放入环境变量 SCOPE_TOKEN。准备 observation.json，替换会话、序号、时间戳和实际测点值后再提交。"
-            : "请使用同一客户端订阅和发布。先读在线状态，重连后重新获取 session。"
-          : index === 1
-            ? "示例数值仅占位。session 和 seq 取自最新 status 的 session 和 next_seq，每拍更新 request_id 和 Unix 毫秒时间戳。"
-            : key === "ack"
-              ? "按 command_id 去重，应用后回传实际工程值和执行时刻。拒绝时把 status 改为 rejected，用 reason 替代 setpoints。"
-              : "control 只接受 disarm。恢复下发需操作员在工作台重新授权。"}
-      </small>
       <pre className="wire-example">{text}</pre>
     </Panel>
   )
@@ -266,6 +250,7 @@ export function Handoff({
   const http = p.transport === "http"
   const loc = baseAddress(initial(p))
   const capture = active && job.mode === "acquire"
+  const readOnly = p.delivery === "observe" || p.origin === "replay"
   const name = p.site + "-" + p.unit
   const [format, select] = useState(0)
   const documents = ["接入资料", http ? "OpenAPI" : "AsyncAPI"]
@@ -362,9 +347,11 @@ export function Handoff({
         <div className="row wrap">
           {edit && (
             <>
-              <Button variant="outline" icon={<Settings2 />} onClick={() => edit(false)}>
-                编辑接口
-              </Button>
+              {p.environment !== "bench" && (
+                <Button variant="outline" icon={<Settings2 />} onClick={() => edit(false)}>
+                  编辑接口
+                </Button>
+              )}
               <Button variant="outline" icon={<Plus />} onClick={() => edit(true)}>
                 新建接口
               </Button>
@@ -420,51 +407,50 @@ export function Handoff({
         <div className="row wrap">
           <Topic value={loc} />
           <AntTag theme="default">{p.broker.tls ? "TLS" : "仅本机"}</AntTag>
-          <AntTag theme={link?.armed ? "warning" : "default"}>
-            {capture
-              ? "仅采集"
-              : link?.armed
-                ? "已授权下发"
-                : p.delivery === "observe"
-                  ? "下发已锁定"
-                  : "需单独授权"}
-          </AntTag>
+          {p.environment === "bench" && <AntTag theme="warning">本机联调</AntTag>}
+          {!link?.online && <AntTag theme="default">{readOnly ? "只读接入" : "允许下发"}</AntTag>}
+          {link?.online && !feed.error && (
+            <AntTag theme={link?.armed ? "warning" : "default"}>
+              {capture
+                ? "仅采集"
+                : link.shadow && !readOnly
+                  ? "影子模式"
+                  : outputStatus(link, readOnly, p.origin === "replay")}
+            </AntTag>
+          )}
+          {link?.online && !feed.error && <span>已接收 {job.steps} 拍</span>}
         </div>
-        <p>
-          {!link?.online
-            ? !active
-              ? "启动后接口生效。"
-              : "正在等待服务就绪。"
-            : job.steps
-              ? "已收到 " + job.steps + " 拍。"
-              : "等接入端发送第一拍。"}
-          {capture
-            ? (http ? "先 GET status，再 POST observation。" : "先订阅 status，再发布 observation。") +
-              "仅采集原始观测，不运行模型。"
-            : http
-              ? "先 GET status，再 POST observation。模型建议在 decision 中，只有 command 是控制指令。"
-              : "先订阅 status 读取在线会话，再发布 observation。decision 仅为建议，执行端只处理有效 command。"}
-        </p>
         {link?.reason &&
           reasons[link.reason] &&
-          !["waiting", "enabled", "connecting"].includes(link.reason) && (
+          !["waiting", "enabled", "connecting", "no_permit"].includes(link.reason) && (
             <p className="warn">{reasons[link.reason]}</p>
           )}
         <Directory profile={p} capture={capture} />
-        <small>
-          输入时效 {p.max_age_ms} ms。
+        <div className="row context wrap">
+          <span>输入时效 {p.max_age_ms} ms</span>
           {!capture && p.delivery !== "observe" && (
             <>
-              每条 command 都包含所有 MV 的绝对设定值和单位。指令最长有效 {p.command_ttl_ms} ms，回执时限{" "}
-              {p.ack_timeout_ms} ms。
+              <span>指令有效期 {p.command_ttl_ms} ms</span>
+              <span>回执时限 {p.ack_timeout_ms} ms</span>
             </>
           )}
-        </small>
+        </div>
       </Panel>
-      {state.siteEditable && p.origin !== "replay" && (
+      {state.siteEditable && p.origin !== "replay" && p.environment !== "bench" && (
         <Panel>
           <div className="row between wrap">
-            <h2>服务重启后</h2>
+            <div className="row wrap">
+              <h2>服务重启后</h2>
+              <AntTag theme="default">
+                {state.bootError
+                  ? "恢复失败"
+                  : !state.automatic
+                    ? "手动启动"
+                    : capture
+                      ? "自动采集"
+                      : "自动启动 · 影子模式"}
+              </AntTag>
+            </div>
             <Button
               variant="outline"
               disabled={saving || (!link?.online && !state.automatic && !state.bootError)}
@@ -490,12 +476,6 @@ export function Handoff({
               {state.bootError}
             </p>
           )}
-          <p>
-            {state.automatic
-              ? "已固定当前" + (capture ? "采集配置" : "接口、权重和推理设备") + "。重启后自动接入，仅观察。"
-              : "启动并核对在线接口后，可设置 Scope 重启时恢复本次运行。"}
-          </p>
-          <small>不会恢复下发权限。配置或权重变化时拒绝恢复，手动停止服务会取消自动启动。</small>
         </Panel>
       )}
       <Panel>
@@ -511,35 +491,37 @@ export function Handoff({
             </Button>
           )}
         </div>
-        <p>
-          {http
-            ? "将接口令牌放入 Authorization: Bearer 请求头。"
-            : p.managed
-              ? "使用接入账号 dcs 和独立密码。一个接口同时允许一个执行端连接。"
-              : "接入账号由 Broker 管理员提供。请按上方方向设置逐条 ACL，使用与 Scope 不同的客户端 ID。"}
-          {p.managed ? "接入资料不含密钥。凭据遗失时可在编辑接口中重新签发。" : "请勿共享 Scope 连接凭据。"}
-        </p>
+        <div className="row wrap">
+          <span>接入认证</span>
+          {http ? (
+            <code>Authorization: Bearer &lt;令牌&gt;</code>
+          ) : p.managed ? (
+            <span>账号 dcs · 独立密码 · 单连接</span>
+          ) : (
+            <span>独立 Broker 账号与客户端 ID</span>
+          )}
+        </div>
         {setup?.certificate && (
           <div className="row wrap">
-            <small>证书 SHA-256</small>
+            <span>证书 SHA-256</span>
             <Topic value={setup.certificate.sha256} />
             {setup.certificate.expires_ms && (
-              <small
+              <span
                 className={setup.certificate.expires_ms < Date.now() + 30 * 86400000 ? "warn" : undefined}
               >
                 有效期至 {new Date(setup.certificate.expires_ms).toLocaleString("zh-CN", { hour12: false })}
-                {setup.certificate.expires_ms < Date.now() + 30 * 86400000 && " · 请安排停机换证"}
-              </small>
+                {setup.certificate.expires_ms < Date.now() + 30 * 86400000 && " · 需停机换证"}
+              </span>
             )}
           </div>
         )}
         <div className="row wrap">
-          <small>接口 SHA-256</small>
+          <span>接口 SHA-256</span>
           <Topic value={p.id} />
         </div>
         {p.model && (
           <div className="row wrap">
-            <small>限定模型指纹</small>
+            <span>限定模型指纹</span>
             <Topic value={p.model} />
           </div>
         )}
@@ -597,7 +579,6 @@ export function Handoff({
               .join(" · ") || "—",
           ])}
         />
-        <small>跟踪点每拍提供目标值。区间和扰动点的 target 按上下限中点填写。</small>
         <Grid
           headers={["MV", "单位", "下限", "上限", "每拍最大变化量", "方向"]}
           rows={p.mv.map((r, i) => [

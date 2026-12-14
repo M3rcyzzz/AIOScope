@@ -184,7 +184,11 @@ export function Chart({ frames, f, jump, only }: Props) {
             onChange={(i) => setUnit(units[i])}
           />
         )}
-        {lines.length < compatible.length && <small>同单位前 {lines.length} 路 · 可置顶切换</small>}
+        {lines.length < compatible.length && (
+          <small>
+            同单位 {lines.length} / {compatible.length} 路
+          </small>
+        )}
       </div>
       <div ref={ref} className="plot">
         <svg

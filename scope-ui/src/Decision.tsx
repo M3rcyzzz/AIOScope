@@ -18,7 +18,9 @@ import {
   modes,
   poor,
   quality,
+  type CallContext,
   type Frame,
+  type Trace,
   type Receipt,
   type Run,
   type State,
@@ -37,6 +39,15 @@ const receiptState = (r: Receipt | null) =>
             ? "含无效值"
             : actors[r.context.actor || "unknown"]
 
+const onlyAdvice = (t: Trace) =>
+  !t.sent && !t.applied && (t.context.reason === "scope_shadow" || t.context.mode === "shadow")
+
+function modeName(ctx: CallContext) {
+  const incoming = ctx.mode === "shadow" ? "接入端影子" : modes[ctx.mode || "unknown"]
+  if (ctx.reason !== "scope_shadow") return incoming
+  return "本地影子 · " + (ctx.mode === "shadow" ? incoming : "接入端" + incoming)
+}
+
 function label(f: Frame) {
   const t = f.trace!
   if (t.sent?.issue || t.applied?.issue) return "回执不匹配"
@@ -44,7 +55,7 @@ function label(f: Frame) {
   if (divergent(f)) return "执行有差异"
   if (adjusted(f)) return "服务已调整"
   if (poor(t.context)) return "质量异常"
-  if (!t.sent && !t.applied) return t.context.mode === "shadow" ? "仅建议" : "无发送记录"
+  if (!t.sent && !t.applied) return onlyAdvice(t) ? "仅建议" : "无发送记录"
   if (!t.applied) return "未见执行回执"
   if (!t.sent) return "无发送记录"
   if ([t.applied.context, t.sent.context].some(poor)) return "质量异常"
@@ -60,12 +71,17 @@ function TraceStatus({ f }: { f: Frame }) {
       : text === "回执不匹配" || text === "含无效值"
         ? "error"
         : "warning"
-  return <AntTag theme={theme}>{text}</AntTag>
+  return (
+    <>
+      <AntTag theme={theme}>{text}</AntTag>
+      {text !== "仅建议" && onlyAdvice(f.trace!) && <AntTag theme="default">仅建议</AntTag>}
+    </>
+  )
 }
 
 function stageTitle(r: Receipt | null) {
   return r && !r.issue
-    ? receiptState(r) + " · " + modes[r.context.mode || "unknown"] + " · " + fmt(r.after_ms, 2) + " ms"
+    ? receiptState(r) + " · " + modeName(r.context) + " · " + fmt(r.after_ms, 2) + " ms"
     : receiptState(r)
 }
 
@@ -79,20 +95,20 @@ export function Decision({ frames, f, jump, open }: Props) {
     return (
       <Panel>
         <h2>决策追踪</h2>
-        <p>本拍没有 Flight 记录。当前来源只提供观测和建议，不能推断服务发送值或执行回执。</p>
+        <span role="status">本拍无 Flight 记录 · 发送与回执未知</span>
       </Panel>
     )
   const ctx = t.context
-  const shadow = ctx.mode === "shadow" && !t.sent && !t.applied
+  const shadow = onlyAdvice(t)
   const next = frames.find((g) => g.seq === f.seq + 1)
   const fields = [
     ["请求 ID", ctx.request_id],
     ["指令 ID", t.sent?.context.command_id],
     ["接口配置 SHA-256", (t.launch?.mqtt || t.launch?.http)?.id],
     ["原始步号", String(t.step)],
-    ["模式", modes[ctx.mode || "unknown"]],
+    ["模式", modeName(ctx)],
     ["输入质量", quality[ctx.quality || "unknown"]],
-    ["批内位置", t.lane + " / " + t.batch + " 路（从 0 起）"],
+    ["批内索引", t.lane + " · 共 " + t.batch + " 路"],
     ["样本时间", ctx.sample_ns ? clock(+ctx.sample_ns / 1e9, true) : "未提供"],
     ["调用时间", clock(+t.host_ns / 1e9, true)],
     ["设备", t.device],
@@ -100,7 +116,7 @@ export function Decision({ frames, f, jump, open }: Props) {
     ["权重文件 SHA-256", t.launch?.sha256],
     ["阶段", ctx.phase],
     ["批号", ctx.batch_id],
-    ["原因", ctx.reason],
+    ["原因", ctx.reason === "scope_shadow" ? undefined : ctx.reason],
   ]
   const tests: Record<string, (f: Frame) => boolean> = {
     服务调整: adjusted,
@@ -125,9 +141,7 @@ export function Decision({ frames, f, jump, open }: Props) {
       ].some((v) => v?.toLowerCase().includes(q))
     )
   }
-  const onlyShadow = frames.every(
-    (g) => !g.trace || (g.trace.context.mode === "shadow" && !g.trace.sent && !g.trace.applied),
-  )
+  const onlyShadow = frames.every((g) => !g.trace || onlyAdvice(g.trace))
   const groups = Object.keys(tests).filter(
     (k) => !onlyShadow || k === filter || frames.some((g) => !!g.trace && tests[k](g)),
   )
@@ -145,10 +159,10 @@ export function Decision({ frames, f, jump, open }: Props) {
     <div className="stack decision">
       <Panel>
         <div className="row between wrap">
-          <div className="row">
+          <div className="row wrap">
             <h2>决策追踪</h2>
             <small>
-              原始步 {t.step} · {modes[ctx.mode || "unknown"]}
+              原始步 {t.step} · {modeName(ctx)}
             </small>
           </div>
           <form
@@ -206,11 +220,6 @@ export function Decision({ frames, f, jump, open }: Props) {
           <div className="row between wrap">
             <div role="status">
               <h2>{filter === "缺回执" && !q ? "没有缺回执的指令" : "当前窗口没有匹配的记录"}</h2>
-              <p>
-                {filter === "缺回执"
-                  ? "只检查有发送记录、缺少有效执行回执的拍次。仅建议的拍次不计入。"
-                  : "请调整关键词、筛选条件或时间范围。"}
-              </p>
             </div>
             <Button
               variant="outline"
@@ -233,21 +242,20 @@ export function Decision({ frames, f, jump, open }: Props) {
               </div>
               <div className="seg">
                 <Button variant="ghost" aria-pressed={!units} onClick={() => setUnits(false)}>
-                  动作增量
+                  归一化增量
                 </Button>
                 <Button variant="ghost" aria-pressed={units} onClick={() => setUnits(true)}>
-                  {t.launch?.mqtt || t.launch?.http ? "绝对设定值" : "换算位置"}
+                  {t.launch?.mqtt || t.launch?.http ? "绝对设定值" : "换算位置（未限幅）"}
                 </Button>
               </div>
             </div>
-            {shadow && <p>接入端指定本拍只观察。模型照常推理，建议不会下发。</p>}
             <div className={shadow ? "stages observe-stages" : "stages"}>
               {(shadow ? ["模型建议"] : ["模型建议", "服务发送", "执行回执"]).map((name, i) => {
                 const r = i === 1 ? t.sent : t.applied
                 return (
                   <article key={i}>
                     <div className="row">
-                      <b>{name}</b>
+                      <b>{!i && units && (t.launch?.mqtt || t.launch?.http) ? "模型建议（限幅）" : name}</b>
                     </div>
                     <small>{i ? stageTitle(r) : f.model + " · " + fmt(f.latency_ms, 2) + " ms"}</small>
                     {f.mv.map((m, j) => {
@@ -292,14 +300,6 @@ export function Decision({ frames, f, jump, open }: Props) {
                 )
               })}
             </div>
-            <p>
-              {units
-                ? t.launch?.mqtt || t.launch?.http
-                  ? "模型建议已按单拍变化量和量程限幅。绝对值按记录换算，原始值见接口日志。"
-                  : "位置按当拍输入加上动作乘以单拍限速换算，未截断。"
-                : "动作以单拍限速为单位，横条截在 ±1。"}{" "}
-              {!shadow && "回执只取自推理服务，空白表示未提供或无效。发送与回执耗时相对调用起点。"}
-            </p>
             {!shadow && (
               <Grid
                 headers={["操纵量", "当拍输入", "下一拍输入", "按回执换算", "下一拍与回执之差"]}
@@ -319,7 +319,10 @@ export function Decision({ frames, f, jump, open }: Props) {
             )}
           </Panel>
           <details className="workspace-fold">
-            <summary>模型规划过程</summary>
+            <summary>
+              模型规划过程{" "}
+              <small>{t.plans.length ? "共 " + t.plans.length + " 组规划值" : "无中间记录"}</small>
+            </summary>
             <Grid
               headers={[
                 "操纵量",
@@ -336,10 +339,6 @@ export function Decision({ frames, f, jump, open }: Props) {
                 fmt(m.move, 5),
               ])}
             />
-            <p>
-              各轮为模型内部规划值。最终 μ 经过 tanh 和方向变换得到返回动作。
-              {!t.plans.length && "此记录未包含中间轮次。"}
-            </p>
           </details>
           <details className="workspace-fold">
             <summary>请求信息</summary>

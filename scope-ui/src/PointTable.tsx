@@ -54,12 +54,7 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
     }
   }
   return (
-    <Modal
-      wide
-      title="导入点表"
-      description="粘贴 Excel 表格（含表头）或 JSON，也可以选择文件。确认后替换当前点位和配对。"
-      close={close}
-    >
+    <Modal wide title="导入点表" close={close}>
       <div className="stack">
         <div className="row wrap">
           <Button variant="outline" icon={<Upload />} onClick={() => picker.current?.click()}>
@@ -97,16 +92,12 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
           className="code-area"
           value={raw}
           aria-label="粘贴点表"
-          placeholder="在这里粘贴表格或 JSON"
+          placeholder="粘贴带表头的 Excel、CSV 或点表 JSON"
           onChange={(e) => {
             set(e.target.value)
             fail("")
           }}
         />
-        <small>
-          跟踪点的 precision 填单侧精度，±2 填 2。区间和扰动只填上下限。MV 的 slew
-          按每个采样周期填写。配对可留空。
-        </small>
         {issue ? (
           <p className="bad" role="alert">
             {issue}
@@ -134,7 +125,7 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
               if (result) apply(result)
             }}
           >
-            {current ? "替换草稿点表" : "导入到草稿"}
+            {current ? "替换点表和配对" : "导入到草稿"}
           </Button>
         </div>
       </div>
@@ -152,16 +143,7 @@ function Export({ t, close }: { t?: Table; close: () => void }) {
   const title = t ? "导出点表" : "获取空白模板"
   const text = pointJSON(t)
   return (
-    <Modal
-      wide
-      title={title}
-      description={
-        t
-          ? "仅含当前点位、工艺要求和主配对，不含连接凭据。"
-          : "填写后在「导入点表」中粘贴。已有点表可先按点名匹配单位。"
-      }
-      close={close}
-    >
+    <Modal wide title={title} close={close}>
       <div className="stack">
         <div className="row wrap">
           <CopyButton label={t ? "复制点表 JSON" : "复制 JSON 模板"} value={text} />
@@ -382,7 +364,7 @@ export function PointTable({
           {input("max", bounds + "上限")}
           {cv ? (
             track ? (
-              input("precision", "期望控制精度", "填正数")
+              input("precision", "期望控制精度", "单侧精度")
             ) : (
               <div className="point-field midpoint">
                 {title("参考中点", false)}
@@ -435,12 +417,16 @@ export function PointTable({
                 恢复自动
               </Button>
             </div>
-            <p>
-              {track
-                ? "标度默认等于期望控制精度。覆盖只改变标度，模型容差仍取期望控制精度。"
-                : "标度默认取上下限之差的一半。工艺容差独立于区间宽度，有明确数值时请单独填写。"}{" "}
-              当前标度 {r.scale || (scale > 0 ? fmt(scale) : "—")} {r.unit} · 优先级 {priorityOf(r)}
-            </p>
+            <div className="row context wrap">
+              <span>
+                标度 {r.scale || (scale > 0 ? fmt(scale) : "—")} {r.unit}
+              </span>
+              <span>
+                模型容差 {track ? r.precision || "—" : r.tol || r.scale || (scale > 0 ? fmt(scale) : "—")}{" "}
+                {r.unit}
+              </span>
+              <span>优先级 {priorityOf(r)}</span>
+            </div>
           </details>
         )}
       </div>
@@ -501,21 +487,21 @@ export function PointTable({
         return (
           <Panel className="point-panel" key={kind}>
             <div className="row between wrap">
-              <h2>
-                {cv ? "被控变量 CV" : "操纵变量 MV"} · {rows.length}
-              </h2>
+              <div className="row wrap">
+                <h2>
+                  {cv ? "被控变量 CV" : "操纵变量 MV"} · {rows.length}
+                </h2>
+                {!cv && <span>{period} ms / 拍</span>}
+              </div>
               <Button variant="outline" icon={<Plus />} disabled={full} onClick={() => resize(kind)}>
                 添加 {kind.toUpperCase()}
               </Button>
             </div>
-            <p>
-              {cv
-                ? "跟踪点的实测值和目标值共用一个点名。期望控制在目标 ±2 ℃ 以内，精度填 2。区间点只填上下限。"
-                : "填写工程量绝对设定值的允许范围。每拍是 " +
-                  period +
-                  " ms，变化量按本点单位填写。方向不确定时保留「未知」。"}
-            </p>
-            {full && <small>已达到通道数量或配对矩阵上限。</small>}
+            {full && (
+              <p role="status" className="warn">
+                已达通道数量或配对矩阵上限
+              </p>
+            )}
             {rows.map(renderPoint)}
           </Panel>
         )

@@ -35,14 +35,10 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
         <span aria-live="polite">{done ? "已复制" : label}</span>
       </Button>
       {manual && (
-        <Modal
-          title={label}
-          description="浏览器未允许写入剪贴板。请选中下方内容手动复制。"
-          close={() => show(false)}
-        >
+        <Modal title="剪贴板不可用，请手动复制" close={() => show(false)}>
           <Textarea
             className="code-area"
-            aria-label="待复制内容"
+            aria-label={label}
             readOnly
             autoFocus
             spellCheck={false}

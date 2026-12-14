@@ -61,7 +61,7 @@ export function Empty({
   children,
 }: {
   title: string
-  detail: string
+  detail?: string
   retry?: () => void
   action?: string
   children?: ReactNode
@@ -70,7 +70,7 @@ export function Empty({
     <div className="empty state" role={retry ? "alert" : "status"}>
       <span>{retry ? <CircleAlert className="bad" /> : <Inbox />}</span>
       <b>{title}</b>
-      <p>{detail}</p>
+      {detail && <p>{detail}</p>}
       {retry && (
         <Button onClick={retry} variant="outline">
           {action || "重试"}
@@ -96,7 +96,7 @@ export function Modal({
   wide,
 }: {
   title: string
-  description: string
+  description?: string
   close: () => void
   children: ReactNode
   wide?: boolean
@@ -112,6 +112,7 @@ export function Modal({
       }}
     >
       <DialogContent
+        {...(!description && { "aria-describedby": undefined })}
         className={wide ? "modal wide" : "modal"}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -124,7 +125,7 @@ export function Modal({
       >
         <div>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          {description && <DialogDescription>{description}</DialogDescription>}
         </div>
         {children}
       </DialogContent>
@@ -146,7 +147,11 @@ export function Grid({ headers, rows }: { headers: string[]; rows: ReactNode[][]
           {rows.map((r, i) => (
             <TableRow key={i}>
               {r.map((cell, j) => (
-                <TableCell key={j} data-label={headers[j]} title={typeof cell === "string" ? cell : undefined}>
+                <TableCell
+                  key={j}
+                  data-label={headers[j]}
+                  title={typeof cell === "string" ? cell : undefined}
+                >
                   {cell}
                 </TableCell>
               ))}

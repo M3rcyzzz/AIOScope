@@ -60,10 +60,16 @@ export function UnitSelect({ id, label, value, options, invalid, describedBy, on
           <SelectLabel>{title}</SelectLabel>
           {items.map((unit) => (
             <SelectItem key={unit} value={"unit:" + unit} title={unit} textValue={unit}>
-              <span className="whitespace-pre-wrap">{unit}</span>
-              {unit === "1" && <small>无量纲</small>}
-              {unit === "°C" && <small>两个字符</small>}
-              {unit === "℃" && <small>单字符</small>}
+              <span className="whitespace-pre-wrap">
+                {unit}
+                {unit === "1"
+                  ? "（无量纲）"
+                  : unit === "°C"
+                    ? "（双字符）"
+                    : unit === "℃"
+                      ? "（单字符）"
+                      : ""}
+              </span>
               {unit === value && <Check aria-hidden className="absolute right-2" />}
             </SelectItem>
           ))}
@@ -126,11 +132,7 @@ export function UnitSelect({ id, label, value, options, invalid, describedBy, on
         {open && menu()}
       </Select>
       {draft !== null && (
-        <Modal
-          title="自定义单位"
-          description="请按接入报文原样填写。大小写、上标和符号须一致，系统不会换算单位。"
-          close={() => setDraft(null)}
-        >
+        <Modal title="自定义单位" close={() => setDraft(null)}>
           <div className="grid gap-2">
             <label htmlFor={id + "-custom"}>{label}</label>
             <Input
@@ -140,7 +142,8 @@ export function UnitSelect({ id, label, value, options, invalid, describedBy, on
               spellCheck={false}
               value={draft}
               aria-invalid={!!draft && problem}
-              aria-describedby={id + "-hint"}
+              placeholder="报文中的单位"
+              aria-describedby={draft && problem ? id + "-hint" : undefined}
               onFocus={(e) => e.target.select()}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -150,9 +153,11 @@ export function UnitSelect({ id, label, value, options, invalid, describedBy, on
                 }
               }}
             />
-            <small id={id + "-hint"} className={draft && problem ? "bad" : undefined}>
-              最多 32 个可打印字符，首尾不留空格。无量纲填 1。
-            </small>
+            {draft && problem && (
+              <small id={id + "-hint"} className="bad" role="alert">
+                最多 32 个可打印字符，首尾不留空格。
+              </small>
+            )}
           </div>
           <div className="row end">
             <Button type="button" variant="outline" onClick={() => setDraft(null)}>

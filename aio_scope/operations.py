@@ -67,10 +67,12 @@ class Operations:
             raise PermissionError("请检查操作记录的文件所有者和权限")
         return os.fdopen(fd, mode)
 
-    def record(self, code, job, site, *, reason=None, model=None):
+    def record(self, code, job, site, *, reason=None, model=None, point=None, target=None):
         row = dict(ms=time.time_ns() // 1_000_000, code=code, mode=job.get("mode"),
                    model=model or job.get("model", {}).get("name"), episode=job.get("episode"),
                    site=(site or {}).get("site"), unit=(site or {}).get("unit"))
+        if point is not None:
+            row.update(point=point, target=target)
         if reason and re.fullmatch(r"[a-z_]{1,48}", reason):
             row["reason"] = reason
         try:

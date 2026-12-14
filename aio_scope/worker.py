@@ -90,9 +90,10 @@ def _profile(config):
 
     try:
         profile = site.read_profile(Path(config["profile"]))
+        identity = site.station_profile(profile)["id"]
     except ValueError as exc:
         raise LaunchError(str(exc)) from None
-    if site.public(profile)["id"] != config["site"] or profile["environment"] != "field":
+    if identity != config["site"]:
         raise LaunchError("现场接口配置已变化，请刷新并重新确认")
     return profile
 
@@ -183,7 +184,7 @@ def _run(config):
     state = Path(config["state"])
     label = "本机推理 · " + config["name"][:80]
     if profile:
-        group = config["mode"].upper() + " 现场"
+        group = config["mode"].upper() + (" 本机联调" if profile["environment"] == "bench" else " 现场")
         if profile.get("origin") == "replay":
             group = "历史回放"
         label = f"{group} · {profile['site']}/{profile['unit']} · {config['name']}"[:96]

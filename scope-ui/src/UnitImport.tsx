@@ -178,7 +178,7 @@ function MatchPreview({ catalog, table }: { catalog: Map<string, string>; table:
   const extra = Array.from(catalog.keys()).filter((name) => !names.has(name))
   const [page, setPage] = useState(0)
   const details = [
-    ...conflicts.map((p) => [p.id, p.unit, catalog.get(p.id), <span className="warn">冲突，保留原值</span>]),
+    ...conflicts.map((p) => [p.id, p.unit, catalog.get(p.id), <span className="warn">冲突，待确认</span>]),
     ...fills.map((p) => [p.id, "—", catalog.get(p.id), "待补单位"]),
     ...missing.map((p) => [p.id, p.unit || "—", "—", "未命中"]),
     ...same.map((p) => [p.id, p.unit, p.unit, "一致"]),
@@ -197,8 +197,6 @@ function MatchPreview({ catalog, table }: { catalog: Map<string, string>; table:
           待补单位 {fills.length} · 冲突 {conflicts.length} · 未命中 {missing.length}
         </span>
       </div>
-      {conflicts.length > 0 && <p className="warn">已有单位与源表不同。导入后请逐行核对，已有值会保留。</p>}
-      {!matched.length && <p>当前没有同名点。导入后在本次配点中填写对应点名，即可带入单位。</p>}
       <Grid
         headers={["点名", "当前单位", "来源单位", "处理"]}
         rows={details.slice(current * size, (current + 1) * size)}
@@ -260,12 +258,7 @@ export function UnitImport({
   }
   const options = ["请选择", ...(sheet?.columns.map((s, i) => i + 1 + " · " + (s || "无表头")) ?? [])]
   return (
-    <Modal
-      wide
-      title="从点表带入单位"
-      description="按点名精确匹配，区分大小写。只补空白单位，不换算、不覆盖，也不新增通道。"
-      close={close}
-    >
+    <Modal wide title="按点名匹配单位" close={close}>
       <div className="grid min-w-0 gap-3">
         <div className="row wrap">
           <Button variant="outline" icon={<Upload />} onClick={() => picker.current?.click()}>
@@ -285,12 +278,11 @@ export function UnitImport({
           />
           <CopyButton value={template} label="复制单位 JSON 模板" />
         </div>
-        <small>支持 UTF-8 CSV、TSV 和 JSON，最多 512 KiB。Excel 请带表头复制点名和工程单位两列。</small>
         <Textarea
           className="code-area"
           value=""
           aria-label="粘贴单位点表"
-          placeholder="在此粘贴 Excel 表格或 JSON。读取后清空原文，仅预览点名与单位。"
+          placeholder="粘贴点名和单位两列（含表头）或 JSON"
           onPaste={(e) => {
             e.preventDefault()
             void read(e.clipboardData.getData("text/plain"))

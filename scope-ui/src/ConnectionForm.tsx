@@ -1,19 +1,14 @@
 import { useState } from "react"
 import { Cable, Check, Network, RadioTower } from "lucide-react"
-import { Button, Choice, Input, Panel } from "./ui"
+import { AntTag, Button, Choice, Input, Panel } from "./ui"
 import { baseAddress, checkLink, isLocal, matches, timers, type Draft, type Kind } from "./interfaceModel"
 import { InterfaceJson } from "./InterfaceJson"
 import type { Feed } from "./Handoff"
 
 const types = [
-  { kind: "http", title: "HTTP / HTTPS", icon: Cable, desc: "一次请求返回推理结果，适合按周期调用 API。" },
-  {
-    kind: "managed",
-    title: "托管 MQTT",
-    icon: RadioTower,
-    desc: "Scope 启动独立 Broker，生成账号和收发主题。",
-  },
-  { kind: "external", title: "已有 MQTT", icon: Network, desc: "连接工厂现有 Broker，按约定前缀收发消息。" },
+  { kind: "http", title: "HTTP / HTTPS", icon: Cable },
+  { kind: "managed", title: "托管 MQTT", icon: RadioTower },
+  { kind: "external", title: "已有 MQTT", icon: Network },
 ] as const
 
 export function ConnectionForm({
@@ -39,7 +34,6 @@ export function ConnectionForm({
     placeholder = "",
     update?: (s: string) => Partial<Draft>,
     type = "text",
-    note?: string,
   ) {
     const invalid =
       !!problem &&
@@ -64,11 +58,7 @@ export function ConnectionForm({
           inputMode={["port", "period", "age", "ttl", "timeout"].includes(key) ? "numeric" : "text"}
           onChange={(e) => patch(update ? update(e.target.value) : { [key]: e.target.value })}
         />
-        {invalid ? (
-          <small className="bad">{String(d[key]) ? "请核对" + label : "请填写" + label}</small>
-        ) : note ? (
-          <small>{note}</small>
-        ) : null}
+        {invalid && <small className="bad">{String(d[key]) ? "请核对" + label : "请填写" + label}</small>}
       </label>
     )
   }
@@ -92,7 +82,7 @@ export function ConnectionForm({
           <InterfaceJson draft={d} apply={patch} />
         </div>
         <div className="method-picker" aria-label="选择协议" role="group">
-          {types.map(({ kind, title, icon: Icon, desc }) => (
+          {types.map(({ kind, title, icon: Icon }) => (
             <Button
               key={kind}
               className="method"
@@ -106,7 +96,6 @@ export function ConnectionForm({
                 <b>{title}</b>
                 {kind === d.kind && <Check />}
               </span>
-              <small>{desc}</small>
             </Button>
           ))}
         </div>
@@ -142,14 +131,6 @@ export function ConnectionForm({
               ? "/" + d.prefix + "/" + (d.site || "{site}") + "/" + (d.unit || "{unit}") + "/status"
               : " · " + d.prefix + "/" + (d.site || "{site}") + "/" + (d.unit || "{unit}") + "/status"}
           </code>
-          <small>
-            {external
-              ? "由 Scope 主动连接。现场 Broker 需支持 MQTT 5.0 并授予所需主题权限。"
-              : isLocal(d.host)
-                ? "仅本机能访问。跨机接入请填推理机面向执行端的网卡地址，Scope 将启用 TLS。"
-                : "只监听指定地址。启动前请确认网络放行，Scope 不改系统防火墙。"}
-            {d.tls && (external ? " 证书必须受本机信任。" : " 可下载服务公钥证书供执行端校验。")}
-          </small>
         </div>
         <div className="form-grid">
           {same && (
@@ -170,16 +151,13 @@ export function ConnectionForm({
             </>
           )}
         </div>
-        {!external && !d.keep && (
-          <small>
-            保存时生成独立的{d.kind === "http" ? "访问令牌" : "执行端密码"}
-            ，只展示一次。管理令牌不能用于接入。
-          </small>
-        )}
       </Panel>
       <Panel>
         <div className="row between wrap">
-          <h2>采样和控制</h2>
+          <div className="row wrap">
+            <h2>采样和控制</h2>
+            {(d.replay || d.observe) && <AntTag theme="default">影子模式锁定</AntTag>}
+          </div>
           <Button variant="ghost" onClick={() => set(!advanced)} aria-expanded={advanced}>
             {advanced ? "收起高级配置" : "高级配置"}
           </Button>
@@ -191,7 +169,7 @@ export function ConnectionForm({
             <Choice
               label="控制权限"
               disabled={d.replay}
-              options={["仅观察，锁定下发", "允许操作员手动启用"]}
+              options={["只读接入", "允许下发"]}
               index={d.observe ? 0 : 1}
               onChange={(v) => patch({ observe: !v })}
             />
@@ -206,14 +184,7 @@ export function ConnectionForm({
             />
           </label>
         </div>
-        {d.replay && field("note", "数据来源说明（可选）", "记录来源、回放条件等，将写入会话信息")}
-        <small>
-          {d.replay
-            ? "历史数据仅允许本机 shadow 报文，控制权限保持锁定。"
-            : d.observe
-              ? "接收观测并记录建议。即使执行端提供许可，也不会下发。"
-              : "启动时仅观察。执行端提供许可、数据新鲜有效且采集正常时，操作员才能手动启用绝对设定值下发。"}
-        </small>
+        {d.replay && field("note", "数据来源说明（可选）", "回放来源或条件")}
         {advanced ? (
           <>
             <div className="form-grid">
@@ -221,20 +192,15 @@ export function ConnectionForm({
               {field("ttl", "指令有效期（ms）")}
               {field("timeout", "回执时限（ms）")}
             </div>
-            {field(
-              "model",
-              "限定模型指纹（可选）",
-              "64 位小写 SHA-256",
-              undefined,
-              "text",
-              "填写后仅允许对应模型权重启动。可从运行详情复制指纹。",
-            )}
+            {field("model", "限定模型指纹（可选）", "64 位小写 SHA-256")}
           </>
         ) : (
-          <small>
-            输入时效 {d.age || "—"} ms · 指令有效期 {d.ttl || "—"} ms · 回执时限 {d.timeout || "—"} ms
-            {d.model && " · 已限定模型指纹"}
-          </small>
+          <div className="row context wrap">
+            <span>输入时效 {d.age || "—"} ms</span>
+            <span>指令有效期 {d.ttl || "—"} ms</span>
+            <span>回执时限 {d.timeout || "—"} ms</span>
+            {d.model && <span>已限定模型指纹</span>}
+          </div>
         )}
       </Panel>
     </>

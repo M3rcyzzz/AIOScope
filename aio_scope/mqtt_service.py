@@ -65,6 +65,9 @@ class Station:
         self.stop = self.taken_over = self.storage_failed = False
         self.client = self.log = None
         self.online = self.armed = self.permit = False
+        self.shadow = True
+        self.targets = {}
+        self.target_pending = self.target_version = None
         self.epoch = secrets.token_hex(12)
         self.issue = "connecting"
         self.issue_ts = None
@@ -108,6 +111,10 @@ class Station:
             return "stale"
         if self.p.get("delivery") == "observe":
             return "observe_only"
+        if self.shadow:
+            return "shadow_on"
+        if self.target_pending:
+            return "target_pending"
         if not self.permit:
             return "no_permit"
         return ""
@@ -118,6 +125,8 @@ class Station:
             return
         self.last_ui = now
         state = dict(self.counters, online=self.online, armed=self.armed, epoch=self.epoch,
+                     shadow=self.shadow if not self.capture else None,
+                     targets=self.targets.copy(), targetPending=self.target_pending, targetVersion=self.target_version,
                      reason=self.issue, reasonTime=self.issue_ts, block=self.health(), pending=bool(self.pending), last=self.last_message,
                      log=bool(self.log), bytes=self.log.written if self.log else 0, lastSample=self.last_ts,
                      timings=self.timings)
@@ -168,6 +177,43 @@ class Station:
         if changed and self.online:
             self.report()
 
+    def set_shadow(self, active):
+        # Local session interlock. Never mutate the upstream mode, permit or profile.
+        # Entering shadow must stop new output even if the journal has failed.
+        self.armed = False
+        self.epoch = secrets.token_hex(12)
+        self.shadow = True
+        if not self.log or not self.log.write("shadow", {"active": active, "next_seq": self.seq}, durable=True):
+            raise JournalUnavailable
+        self.shadow = active
+        if self.issue == "enabled":
+            self.issue, self.issue_ts = "", None
+        self.report()
+
+    def set_target(self, request):
+        # Pipe messages are bound to the current generation. Check again after any in-flight inference.
+        if (self.capture or request["epoch"] != self.epoch or self.p.get("origin") == "replay"
+                or not self.online or self.armed or self.pending or self.target_pending
+                or self.health() not in ("", "no_permit", "shadow_on", "observe_only")):
+            return self.inhibit("target_denied", notify=False)
+        point, value = request["id"], request["value"]
+        channel = site.target_channel(self.p, point, value)
+        last = self.last_message["cv"][point]
+        if not last["known"]:
+            return self.inhibit("target_denied", notify=False)
+        change = dict(id=point, value=value, unit=channel["unit"], previous=last["effective_target"],
+                      upstream=last["target"], next_seq=self.seq)
+        if not self.log.write("target", change, durable=True):
+            raise JournalUnavailable
+        if value is None:
+            self.targets.pop(point, None)
+        else:
+            self.targets[point] = value
+        self.target_pending = point
+        self.target_version = request["version"]
+        self.epoch = secrets.token_hex(12)
+        self.publish_ui(True)
+
     def operator(self):
         """A closed stdin also revokes permission if the launcher disappears."""
         while not self.stop and select.select([0], [], [], 0)[0]:
@@ -181,7 +227,16 @@ class Station:
                 line, self.input = self.input.split(b"\n", 1)
                 if line == b"D":
                     self.inhibit("operator_pause")
-                elif (not self.capture and line == b"A" + self.epoch.encode() and not self.health() and self.pending is None
+                elif line.startswith(b"T"):
+                    self.set_target(site.decode(line[1:]))
+                elif not self.capture and line == b"H":
+                    self.set_shadow(True)
+                elif (not self.capture and line == b"U" + self.epoch.encode() and self.shadow
+                      and self.p.get("delivery", "gated") == "gated" and self.p.get("origin") != "replay"
+                      and self.online and not self.armed and self.pending is None):
+                    self.set_shadow(False)
+                elif (not self.capture and not self.shadow and line == b"A" + self.epoch.encode()
+                      and not self.health() and self.pending is None
                       and not self.armed and self.log.write("enable", {"session": self.session}, durable=True)):
                     self.armed = True
                     self.epoch = secrets.token_hex(12)
@@ -246,6 +301,11 @@ class Station:
             self.inhibit("awaiting_ack")
         was_armed = self.armed
         if not self.capture:
+            # Preserve the raw input, retry digest and original journal. cur and prev hold the
+            # effective targets, so an SP change is observed by the model exactly once.
+            for index, point in enumerate(self.plant.cv_names):
+                if point in self.targets:
+                    sample.target[index] = self.targets[point]
             started = time.monotonic()
             move, setpoints, change = self.infer(sample, m)
             inference_ms = self.measure("inference", (time.monotonic() - started) * 1000)
@@ -262,7 +322,7 @@ class Station:
             raise JournalUnavailable
         self.send("decision", self.last_packet)
         self.operator()
-        if not self.stop and was_armed and self.armed:
+        if not self.stop and was_armed and self.armed and not self.shadow:
             if (reason := self.health()):
                 self.inhibit(reason)
             else:
@@ -275,6 +335,8 @@ class Station:
         context = dict(request_id=m["request_id"], sample_ns=m["ts_ms"] * 1_000_000,
                        mode=m["mode"], phase=phase, quality="good" if sample.good else "bad")
         try:
+            if self.shadow:
+                context["reason"] = "scope_shadow"
             result = self.ctl.act(self.plant.observation(sample, self.prev), context=context)
             move = result.detach().cpu().numpy()
             setpoints, change = self.plant.propose(sample.u, move)
@@ -287,6 +349,7 @@ class Station:
 
     def remember(self, sample, m, permitted):
         self.prev = sample
+        self.target_pending = None
         self.seq += 1
         self.last_ts = m["ts_ms"]
         self.permit = permitted
@@ -294,8 +357,9 @@ class Station:
         self.fresh_until = time.monotonic() + (self.last_ts + self.p["period_ms"] * 1.5 - now) / 1000
         self.last_message = dict(request=m["request_id"], seq=m["seq"], state="observed",
                                  mode=m["mode"], permit=m["permit"], good=sample.good,
-                                 cv={r["id"]: dict(m["cv"][r["id"]], known=k)
-                                     for r, k in zip(self.plant.cv, sample.known)},
+                                 cv={point: dict(m["cv"][point], known=known, effective_target=target,
+                                                 local=point in self.targets)
+                                     for point, known, target in zip(self.plant.cv_names, sample.known, sample.target)},
                                  current=dict(zip(self.plant.mv_names, sample.u)))
         if self.issue in ("waiting", "connecting"):
             self.issue = ""
@@ -489,6 +553,9 @@ class Station:
         self.last_message = {}
         self.epoch = secrets.token_hex(12)
         self.online = self.armed = self.permit = False
+        self.shadow = True
+        self.targets = {}
+        self.target_pending = self.target_version = None
         self.issue = "connecting"
         self.publish_ui(True)
 

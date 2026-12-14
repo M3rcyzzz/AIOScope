@@ -1,6 +1,9 @@
 import { useRef, useState } from "react"
 import { Cable, Check, Copy, Download, Pause, Send, Database, Archive } from "lucide-react"
 import { AntTag, Button, Grid, Modal, Panel, Tool } from "./ui"
+import { isLocal } from "./interfaceModel"
+import { Switch } from "@tier0/ui/switch"
+import { Setpoints } from "./Setpoints"
 import { Trends } from "./Trends"
 import { clock, downloadBlob, modes, type CallContext } from "./data"
 import type { useFeed } from "./useFeed"
@@ -36,6 +39,10 @@ type Values = Record<string, { value: number; unit: string }>
 export type Connection = {
   online: boolean
   armed: boolean
+  shadow?: boolean | null
+  targets: Record<string, number>
+  targetPending?: string | null
+  targetVersion?: string | null
   pending: boolean
   block: string
   reason: string
@@ -58,7 +65,16 @@ export type Connection = {
     good?: boolean
     cv?: Record<
       string,
-      { value: number | null; unit: string; target: number; age_ms: number; quality: string; known: boolean }
+      {
+        value: number | null
+        unit: string
+        target: number
+        effective_target: number
+        local: boolean
+        age_ms: number
+        quality: string
+        known: boolean
+      }
     >
     request?: string
     command?: string
@@ -71,7 +87,10 @@ export type Connection = {
 }
 
 export const reasons: Record<string, string> = {
-  observe_only: "此接口已锁定为仅观察",
+  observe_only: "只读接入",
+  shadow_on: "影子模式已开启",
+  target_pending: "SP 待生效",
+  target_denied: "当前状态不允许调整 SP",
   replay_only: "回放须使用 shadow 模式且无执行许可",
   session_taken_over: "当前装置已被另一个 MQTT 客户端接管",
   cancelled: "发布前条件变化，指令已取消",
@@ -97,7 +116,7 @@ export const reasons: Record<string, string> = {
   waiting: "等待第一拍观测",
   stale: "观测已中断",
   response_unknown: "响应传输结果未知，请核对执行端",
-  no_permit: "等待自动模式、执行许可和有效测量",
+  no_permit: "下发已暂停 · 接入端状态或测量异常",
   recorder_busy: "采集器暂不可用",
   recorder_failed: "记录不完整，请检查采集器",
   journal_unavailable: "接口日志写入失败，请检查磁盘与配额",
@@ -214,7 +233,7 @@ export function ControlBanner({ feed }: { feed: Feed }) {
               " / " +
               s.site.unit)}
       </span>
-      <PauseButton feed={feed} fail={fail} />
+      {!s.monitor && <PauseButton feed={feed} fail={fail} />}
     </div>
   )
 }
@@ -296,38 +315,24 @@ export function Journal({
   )
 }
 
-// The interface policy, the incoming frame and the operator's authorisation are independent.
-function deliveryNote(
-  site: Profile,
-  link: Connection | undefined,
-  capture: boolean,
-  monitor: boolean,
-  editable: boolean,
-  live: boolean,
-) {
-  if (capture) return "仅记录接入端上报的工程量。当前未加载模型，不生成建议或指令。"
-  const replay = site.origin === "replay"
-  const shadow = link?.last.mode === "shadow"
-  if (replay || site.delivery === "observe") {
-    const lock = replay
-      ? "历史回放只接受影子模式，模型建议不会下发。"
-      : "接口已锁定为仅观察，收到许可也不会下发。" + (shadow ? "影子模式由接入端上报。" : "")
-    if (monitor) return lock
-    if (!editable) return lock + "接口配置由推理机管理。"
-    const next = replay
-      ? "如需接入实时数据，请在「模型接口」选择「在线接入」。"
-      : "可在「模型接口」编辑「控制权限」。"
-    return lock + next + (live ? "发布前须停止当前服务。" : "")
+export function outputStatus(link: Connection, locked: boolean, replay: boolean) {
+  if (link.armed) return "下发中"
+  if (replay) return "回放锁定"
+  if (locked) return "只读锁定"
+  if (typeof link.shadow !== "boolean") return "状态未知"
+  if (link.shadow) return "仅建议"
+  if (link.pending) return "等待回执"
+  if (link.targetPending) return "SP 待生效"
+  if (!link.online) return "离线"
+  if (link.block === "waiting") return "等待首拍"
+  if (link.block === "no_permit") {
+    if (!link.last.good) return "测量异常"
+    if (link.last.mode === "shadow") return "接入端仅观察"
+    if (link.last.mode === "manual") return "接入端手动"
+    if (link.last.mode === "fallback") return "接入端已回退"
+    return "接入端禁止下发"
   }
-  if (link?.armed) return "已启用绝对设定值下发。关闭页面不会暂停，已发送的指令无法撤回。"
-  if (link?.pending) return "已暂停新指令。请核对上一条指令的执行结果。"
-  if (shadow)
-    return "影子模式由接入端逐拍上报。只有收到自动模式（mode=auto）和执行许可（permit=true）且测量、记录正常，操作员才能手动启用下发。"
-  if (link?.online && !link.block)
-    return monitor
-      ? "当前仅观察。只有操作员可以启用下发。"
-      : "当前仅观察。核对装置、许可和限值后，由操作员手动启用下发。"
-  return "启动时仅观察。接入端须上报自动模式（mode=auto）和执行许可（permit=true）。采样及时有效、记录正常，操作员才能手动启用下发。"
+  return link.block ? "下发暂停" : "下发未启用"
 }
 
 export function MqttPanel({
@@ -352,12 +357,20 @@ export function MqttPanel({
   const field = site?.environment === "field"
   const capturing = live && job.mode === "acquire"
   const showTrends = capturing || !!state.monitor
-  const disabled = !!(
-    pending ||
-    feed.error ||
+  const blocked = !!(
     feed.info?.warning ||
     !feed.info?.receiver?.live ||
     feed.info.receiver.blocked ||
+    state.operationError
+  )
+  const [switching, setSwitching] = useState(false)
+  const disabled = !!(
+    pending ||
+    switching ||
+    blocked ||
+    mqtt?.shadow !== false ||
+    mqtt?.targetPending ||
+    feed.error ||
     !mqtt ||
     !mqtt.online ||
     mqtt.block ||
@@ -365,7 +378,26 @@ export function MqttPanel({
     mqtt.pending
   )
   const last = mqtt?.last
-  const suggestionsOnly = observe || (last?.mode === "shadow" && !last.sent && !last.actual && !mqtt?.pending)
+  const suggestionsOnly = !mqtt?.armed && !last?.sent && !last?.actual && !mqtt?.pending
+  async function switchShadow(active: boolean) {
+    if (!site || !mqtt || switching || state.monitor || observe || capturing) return
+    setConfirm(undefined)
+    setSwitching(true)
+    fail("")
+    try {
+      await feed.launch({
+        action: "shadow",
+        active,
+        site: site.id,
+        episode: job.episode,
+        revision: state.revision,
+      })
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "影子模式切换未确认")
+    } finally {
+      setSwitching(false)
+    }
+  }
   const lastOnly = !!feed.error || !mqtt?.online || mqtt.block === "stale"
   const controlUnknown = !!feed.error && !!mqtt
   const why = mqtt && (!mqtt.online ? mqtt.reason || "offline" : mqtt.block)
@@ -374,7 +406,7 @@ export function MqttPanel({
     mqtt.online &&
     mqtt.reason &&
     mqtt.reason !== why &&
-    !["enabled", "waiting", "connecting", "observe_only"].includes(mqtt.reason)
+    !["enabled", "waiting", "connecting", "observe_only", "shadow_on", "shadow_off"].includes(mqtt.reason)
       ? mqtt.reason
       : ""
   return (
@@ -395,7 +427,13 @@ export function MqttPanel({
           {!site && <AntTag theme="default">待配置</AntTag>}
           {site && (
             <AntTag theme={field ? "default" : "warning"}>
-              {site.origin === "replay" ? "历史回放" : field ? "现场" : "本机联调"}
+              {replay
+                ? "历史回放"
+                : !field
+                  ? "本机联调"
+                  : site.managed && isLocal(site.broker.host)
+                    ? "本机接入"
+                    : "现场"}
             </AntTag>
           )}
           {mqtt && !controlUnknown && (
@@ -403,10 +441,8 @@ export function MqttPanel({
               {mqtt.online ? (http ? "监听中" : "已连接") : "连接中"}
             </AntTag>
           )}
-          {site && !controlUnknown && (
-            <AntTag theme={mqtt?.armed ? "warning" : "default"}>
-              {capturing ? "仅采集" : mqtt?.armed ? "下发中" : !mqtt && !observe ? "允许手动启用" : "仅观察"}
-            </AntTag>
+          {site && !controlUnknown && (!mqtt || capturing) && (
+            <AntTag theme="default">{capturing ? "仅采集" : observe ? "只读接入" : "允许下发"}</AntTag>
           )}
         </div>
         {!state.monitor && (
@@ -445,13 +481,6 @@ export function MqttPanel({
                 仅启动采集
               </Button>
             )}
-            {mqtt?.armed ? (
-              <PauseButton fail={fail} feed={feed} />
-            ) : mqtt && !capturing && !observe ? (
-              <Button disabled={disabled} icon={<Send />} onClick={() => setConfirm(state.revision)}>
-                启用下发
-              </Button>
-            ) : null}
           </div>
         )}
       </div>
@@ -478,16 +507,54 @@ export function MqttPanel({
               <span>周期 {site.period_ms} ms</span>
             </div>
           )}
-          {controlUnknown ? (
+          {mqtt && !capturing && (
+            <div className="row between wrap shadow-control">
+              <div className="row wrap">
+                <span className="row">
+                  <b id="shadow-label">影子模式</b>
+                  {controlUnknown || typeof mqtt.shadow !== "boolean" ? (
+                    <AntTag theme="warning">状态未知</AntTag>
+                  ) : state.monitor ? (
+                    <span>{mqtt.shadow ? "开" : "关"}</span>
+                  ) : (
+                    <Switch
+                      aria-labelledby="shadow-label"
+                      aria-describedby="output-status"
+                      checked={mqtt.shadow}
+                      aria-busy={switching}
+                      onCheckedChange={switchShadow}
+                      disabled={
+                        observe || switching || pending || (mqtt.shadow && (!mqtt.online || mqtt.pending))
+                      }
+                    />
+                  )}
+                </span>
+                {!controlUnknown && typeof mqtt.shadow === "boolean" && (
+                  <span id="output-status" role="status">
+                    <AntTag theme={mqtt.armed || mqtt.block === "no_permit" ? "warning" : "default"}>
+                      {switching ? "切换中" : outputStatus(mqtt, observe, replay)}
+                    </AntTag>
+                  </span>
+                )}
+              </div>
+              {!state.monitor &&
+                (mqtt.armed ? (
+                  <PauseButton fail={fail} feed={feed} />
+                ) : !controlUnknown && !observe && mqtt.shadow === false ? (
+                  <Button disabled={disabled} icon={<Send />} onClick={() => setConfirm(state.revision)}>
+                    启用下发
+                  </Button>
+                ) : null)}
+            </div>
+          )}
+          {controlUnknown && (
             <p className="bad" role="alert">
-              工作台连接中断。以下为最后收到的状态，请立即核对服务与执行端。
+              连接中断，以下为最后收到的状态
             </p>
-          ) : (
-            <p>{deliveryNote(site, mqtt, capturing, !!state.monitor, state.siteEditable, live)}</p>
           )}
           {mqtt?.pending && (
             <p className="warn" role="status">
-              有一条指令在途，尚未收到执行确认。暂停不能撤回，停止前请核对执行端。
+              1 条指令在途，等待执行回执
             </p>
           )}
           {mqtt?.online &&
@@ -495,13 +562,13 @@ export function MqttPanel({
             !state.monitor &&
             !observe &&
             !capturing &&
+            mqtt.shadow === false &&
             !mqtt.armed &&
             !mqtt.block &&
             !mqtt.pending &&
-            disabled &&
-            !pending && (
+            blocked && (
               <p className="warn" role="status">
-                工作台尚未确认本机记录服务正常，暂不能启用下发。
+                记录服务异常，下发已锁定
               </p>
             )}
           {mqtt && (
@@ -544,7 +611,14 @@ export function MqttPanel({
                 </div>
               </dl>
               {why &&
-                !["observe_only", "waiting", "no_permit", "awaiting_ack"].includes(why) &&
+                ![
+                  "observe_only",
+                  "shadow_on",
+                  "target_pending",
+                  "waiting",
+                  "no_permit",
+                  "awaiting_ack",
+                ].includes(why) &&
                 !(why === "stale" && replay) && (
                   <p className="warn" role="status">
                     {why === "offline" && http ? "尚未监听 HTTP 接口" : reasons[why] || "接口异常 · " + why}
@@ -559,16 +633,7 @@ export function MqttPanel({
                   · {reasons[event] || event}
                 </p>
               )}
-              {mqtt.online && !last?.current && (
-                <div className="row between wrap connection-preview">
-                  <p role="status">
-                    等待首拍。
-                    {http
-                      ? "请读取 status，再向 observation 发送首个 POST 请求。"
-                      : "请订阅 status 获取会话，再向 observation 发布首拍。"}
-                  </p>
-                </div>
-              )}
+              {mqtt.online && !last?.current && mqtt.shadow !== false && <div role="status">等待首拍</div>}
               {last?.current && (
                 <>
                   <div className="row between wrap">
@@ -587,23 +652,7 @@ export function MqttPanel({
                       {last.mode && (
                         <>
                           <i />
-                          <span>
-                            {modes[last.mode]}（mode={last.mode}）
-                          </span>
-                        </>
-                      )}
-                      {last.permit !== undefined && (
-                        <>
-                          <i />
-                          <span className={!observe && !capturing && !last.permit ? "warn" : ""}>
-                            {last.permit ? "已许可" : "未许可"}（permit={String(last.permit)}）
-                          </span>
-                        </>
-                      )}
-                      {!capturing && !observe && !mqtt.pending && !lastOnly && (
-                        <>
-                          <i />
-                          <span>无在途指令</span>
+                          <span>接入端{last.mode === "shadow" ? "仅观察" : modes[last.mode]}</span>
                         </>
                       )}
                     </div>
@@ -612,6 +661,9 @@ export function MqttPanel({
                       {capturing ? "采集输入" : lastState[last.state || ""] || "—"}
                     </small>
                   </div>
+                  {!capturing && last.cv && (
+                    <Setpoints key={job.episode} feed={feed} site={site} link={mqtt} fail={fail} />
+                  )}
                   {job.episode && showTrends && (
                     <Trends
                       key={job.episode}
@@ -630,7 +682,7 @@ export function MqttPanel({
                       >
                         <summary className="mb-2 cursor-pointer">观测输入 · {site.cv.length} 个 CV</summary>
                         <Grid
-                          headers={["CV", "单位", "实测值", "目标值", "测量延迟", "质量"]}
+                          headers={["CV", "单位", "实测值", "接入端 SP", "测量延迟", "质量"]}
                           rows={site.cv.map((row) => {
                             const point = last.cv?.[row.id]
                             return [
@@ -720,11 +772,7 @@ export function MqttPanel({
           )}
         </>
       ) : (
-        <p>
-          {state.siteEditable
-            ? "先选 HTTP 或 MQTT，填入 CV / MV 点表。可直接启动采集，有权重后再加载模型。"
-            : "请由推理机管理员指定接口配置或启用工作台配置权限。"}
-        </p>
+        !state.siteEditable && <p role="status">接口由推理机管理</p>
       )}
       {state.siteError && (
         <p className="bad" role="alert">
@@ -732,64 +780,88 @@ export function MqttPanel({
         </p>
       )}
       {state.mqttMissing && <p className="bad">请安装 paho-mqtt 或使用已集成 MQTT 的 Ubuntu 包。</p>}
-      {confirm && mqtt && site && !state.monitor && !capturing && !observe && (
-        <Modal
-          wide
-          title={field ? "启用现场控制下发？" : "启用联调下发？"}
-          close={() => setConfirm(undefined)}
-          description={
-            field
-              ? "下一拍起会向执行端发送全部 MV 的工程量绝对设定值。关闭页面不会暂停下发。"
-              : "下一拍起会向本机联调执行端发送全部 MV 的工程量绝对设定值。"
-          }
-        >
-          <div className="stack">
-            <b>
-              {site.site} / {site.unit} · {endpoint(site)} · {job.model?.name}
-            </b>
-            {job.fingerprint && <small className="mqtt-name">模型指纹 {job.fingerprint}</small>}
-            <Topic
-              value={http ? "POST " + site.endpoints!.observation + " → command" : site.topics.command}
-            />
-            <Limits site={site} />
-            <p>
-              单条指令最长有效 {site.command_ttl_ms} ms，回执超时 {site.ack_timeout_ms}{" "}
-              ms。已发出的指令无法撤回。
-            </p>
-            {confirm !== state.revision && <p className="warn">会话状态已变化，请重新核对。</p>}
-            <div className="row end">
-              <Button variant="outline" disabled={pending} onClick={() => setConfirm(undefined)}>
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                disabled={disabled || confirm !== state.revision}
-                loading={pending}
-                icon={<Send />}
-                onClick={async () => {
-                  busy(true)
-                  fail("")
-                  try {
-                    await feed.launch({
-                      action: "enable",
-                      site: site.id,
-                      episode: job.episode,
-                      revision: confirm,
-                    })
-                  } catch (e) {
-                    fail(e instanceof Error ? e.message : "请核对下发状态")
-                  } finally {
-                    busy(false)
-                    setConfirm(undefined)
-                  }
-                }}
-              >
-                确认启用下发
-              </Button>
+      {confirm &&
+        mqtt?.shadow === false &&
+        !controlUnknown &&
+        site &&
+        !state.monitor &&
+        !capturing &&
+        !observe && (
+          <Modal
+            wide
+            title={field ? "启用现场控制下发？" : "启用联调下发？"}
+            close={() => setConfirm(undefined)}
+            description={
+              field
+                ? "下一拍起会向执行端发送全部 MV 的工程量绝对设定值。关闭页面不会暂停下发。"
+                : "下一拍起会向本机联调执行端发送全部 MV 的工程量绝对设定值。关闭页面不会暂停下发。"
+            }
+          >
+            <div className="stack">
+              <b>
+                {site.site} / {site.unit} · {endpoint(site)} · {job.model?.name}
+              </b>
+              {job.fingerprint && <small className="mqtt-name">模型指纹 {job.fingerprint}</small>}
+              <Topic
+                value={http ? "POST " + site.endpoints!.observation + " → command" : site.topics.command}
+              />
+              {Object.keys(mqtt.targets ?? {}).length > 0 && (
+                <div className="stack">
+                  <h3>本地设定值 SP</h3>
+                  <Grid
+                    headers={["跟踪点", "接入端 SP", "推理 SP", "单位"]}
+                    rows={site.cv
+                      .filter((r) => Object.hasOwn(mqtt.targets, r.id))
+                      .map((r) => [r.id, mqtt.last.cv?.[r.id]?.target ?? "—", mqtt.targets[r.id], r.unit])}
+                  />
+                </div>
+              )}
+              <Limits site={site} />
+              <p>
+                单条指令最长有效 {site.command_ttl_ms} ms，回执超时 {site.ack_timeout_ms}{" "}
+                ms。已发出的指令无法撤回。
+              </p>
+              {confirm !== state.revision ? (
+                <p className="warn">会话状态已变化，请重新核对。</p>
+              ) : disabled && !pending ? (
+                <p className="warn" role="status">
+                  {blocked ? "记录服务异常" : outputStatus(mqtt, observe, replay)}
+                </p>
+              ) : null}
+              <div className="row end">
+                <Button variant="outline" disabled={pending} onClick={() => setConfirm(undefined)}>
+                  取消
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={disabled || confirm !== state.revision}
+                  loading={pending}
+                  icon={<Send />}
+                  onClick={async () => {
+                    busy(true)
+                    fail("")
+                    try {
+                      await feed.launch({
+                        action: "enable",
+                        targetVersion: mqtt.targetVersion,
+                        site: site.id,
+                        episode: job.episode,
+                        revision: confirm,
+                      })
+                    } catch (e) {
+                      fail(e instanceof Error ? e.message : "请核对下发状态")
+                    } finally {
+                      busy(false)
+                      setConfirm(undefined)
+                    }
+                  }}
+                >
+                  确认启用下发
+                </Button>
+              </div>
             </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        )}
     </Panel>
   )
 }

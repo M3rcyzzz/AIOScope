@@ -338,7 +338,7 @@ class _Lane:
 def _simulated(f):
     launch = f["runtime"].get("launch", {})
     return (launch.get("mode") == "simulation" or launch.get(launch.get("mode"), {}).get("environment") == "bench"
-            or f["context"].get("phase") in ("scope.hflash", "scope.mqtt.bench", "scope.mqtt.replay", "scope.http.replay"))
+            or f["context"].get("phase") in ("scope.hflash", "scope.mqtt.bench", "scope.http.bench", "scope.mqtt.replay", "scope.http.replay"))
 
 
 def _slices(db, ep, first, source, counts, min_steps, max_steps):
@@ -405,7 +405,7 @@ def dataset(db, prefix, dest, source="applied", min_steps=17, max_steps=512):
             # recordings do not carry a provenance tag and remain unclassified.
             sample = _simulated(first)
             wire.check(simulation is None or simulation == sample,
-                       "同时包含 Hflash 仿真或 MQTT 联调和其他来源，请使用 --episode 分别导出")
+                       "同时包含仿真、回放或联调数据和其他来源，请使用 --episode 分别导出")
             simulation = sample
             for lane, samples in _slices(db, ep, first, source, counts, min_steps, max_steps):
                 if len(samples) < min_steps:

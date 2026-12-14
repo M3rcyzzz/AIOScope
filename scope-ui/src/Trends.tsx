@@ -12,7 +12,7 @@ const measure = [{ label: "实测", col: 2 }]
 const control = [
   { label: "实测", col: 4 },
   { label: "建议", col: 5 },
-  { label: "发布", col: 6 },
+  { label: "已发送", col: 6 },
   { label: "回执", col: 7 },
 ]
 

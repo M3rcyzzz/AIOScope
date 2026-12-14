@@ -59,7 +59,7 @@ class Trends:
         cv = []
         for channel in profile["cv"]:
             pt = last["cv"][channel["id"]]
-            cv.append((pt["value"] if pt["known"] else None, pt["target"] if channel["role"] == "track" else None))
+            cv.append((pt["value"] if pt["known"] else None, pt.get("effective_target", pt["target"]) if channel["role"] == "track" else None))
         mv = []
         for channel in profile["mv"]:
             key = channel["id"]
@@ -82,7 +82,7 @@ def readonly(job, site, lab):
         "architecture", "complete", "weights", "parameters", "warmupMs",
     ) if key in job}
     if public.get("mqtt"):
-        public["mqtt"] = {k: v for k, v in public["mqtt"].items() if k != "epoch"}
+        public["mqtt"] = {k: v for k, v in public["mqtt"].items() if k not in ("epoch", "targetVersion")}
     if job.get("model"):
         public["model"] = {"name": job["model"]["name"]}
     profile = None

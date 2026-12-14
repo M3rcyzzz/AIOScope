@@ -53,7 +53,8 @@ export const isHistorical = (phase?: string) => phase === "scope.mqtt.replay" ||
 export const launchLabel = (l: LaunchInfo, phase?: string, omitUnit = false) =>
   [
     l.http
-      ? (isHistorical(phase) ? "HTTP 历史回放" : "HTTP") + (omitUnit ? "" : " · " + l.http.unit)
+      ? (isHistorical(phase) ? "HTTP 历史回放" : l.http.environment === "bench" ? "HTTP 联调" : "HTTP") +
+        (omitUnit ? "" : " · " + l.http.unit)
       : l.mqtt
         ? (isHistorical(phase) ? "MQTT 历史回放" : l.mqtt.environment === "bench" ? "MQTT 联调" : "MQTT") +
           (omitUnit ? "" : " · " + l.mqtt.unit)
@@ -243,6 +244,11 @@ export function events(frames: Frame[], notes: Note[]) {
     const t = f.trace
     if (t) {
       const rid = t.context.request_id || "step " + t.step
+      if (
+        prev?.trace &&
+        (t.context.reason === "scope_shadow") !== (prev.trace.context.reason === "scope_shadow")
+      )
+        emit("模式", rid + " · 本地影子模式已" + (t.context.reason === "scope_shadow" ? "开启" : "关闭"))
       if (adjusted(f)) emit("调整", rid + " · 服务发送值与模型建议不同", undefined, "warn")
       if (divergent(f)) emit("差异", rid + " · 执行回执与服务发送值不同", undefined, "warn")
       if (manual(t) && (!prev?.trace || !manual(prev.trace)))
@@ -250,7 +256,7 @@ export function events(frames: Frame[], notes: Note[]) {
       if (prev?.trace && !manual(t) && (manual(prev.trace) || prev.trace.context.mode !== t.context.mode))
         emit(
           "模式",
-          rid + " · " + modes[t.context.mode || "unknown"],
+          rid + " · 接入端" + modes[t.context.mode || "unknown"],
           undefined,
           t.context.mode === "fallback" ? "warn" : "normal",
         )
