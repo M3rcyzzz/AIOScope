@@ -60,7 +60,7 @@ import {
 } from "./data"
 import { AntTag, Button, Tool, Modal, Input, Empty } from "./ui"
 import { Slider } from "@tier0/ui/slider"
-import { MobileBar, ShellProvider, ThemeItem, WorkspaceHeader } from "./shell"
+import { MobileBar, ShellProvider, WorkspaceHeader } from "./shell"
 
 const pages = [
   "推理总览",
@@ -199,7 +199,6 @@ function SidebarNav({
               <span>接入与快捷键</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
-          <ThemeItem />
         </SidebarMenu>
       </SidebarFooter>
     </Sidebar>

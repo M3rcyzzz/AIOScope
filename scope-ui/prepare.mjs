@@ -8,8 +8,13 @@ const from = resolve(root, "02-components/packages")
 function copy(file) {
   const dest = resolve("build", file)
   // Replacing a mounted React context during another build breaks live consumers.
-  const source = readFileSync(resolve(from, file))
-  if (existsSync(dest) && source.equals(readFileSync(dest))) return
+  // Keep the shared design system intact. Stage only its light styles for Scope.
+  let source = readFileSync(resolve(from, file), "utf8")
+  if (file === "theme/src/themes.scss") source = source.replace(/^\.dark\s*\{[^{}]*\}/gm, "")
+  if (file === "theme/src/tailwind.css") source = source.replace(/^@custom-variant dark\s+[^;]+;/gm, "")
+  if (file.endsWith(".tsx")) source = source.replace(/(?<=["'`\s])dark:[^"'`\s]+ ?/g, "")
+  if (/\.dark\b|\bdark:|prefers-color-scheme/.test(source)) throw new Error("Unexpected theme variant in " + file)
+  if (existsSync(dest) && source === readFileSync(dest, "utf8")) return
   mkdirSync(dirname(dest), { recursive: true })
   writeFileSync(dest, source)
 }

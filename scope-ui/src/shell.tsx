@@ -1,22 +1,6 @@
-import {
-  type CSSProperties,
-  type ReactNode,
-  createContext,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react"
-import { Menu, Moon, Sun } from "lucide-react"
-import {
-  SidebarHeader,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarTrigger,
-  useSidebar,
-} from "@tier0/ui/sidebar"
+import { type CSSProperties, type ReactNode, useEffect, useRef } from "react"
+import { Menu } from "lucide-react"
+import { SidebarHeader, SidebarProvider, SidebarTrigger, useSidebar } from "@tier0/ui/sidebar"
 
 import { Tool } from "./ui"
 
@@ -25,34 +9,11 @@ const sizes = {
   "--sidebar-width-icon": "var(--ds-shell-sidebar-collapsed)",
 } as CSSProperties
 
-const Theme = createContext({ dark: false, toggle: () => {} })
-
 export function ShellProvider({ children }: { children: ReactNode }) {
-  const [dark, setDark] = useState(() => {
-    const preferred = window.matchMedia("(prefers-color-scheme: dark)").matches
-    try {
-      return (localStorage.getItem("aio-scope-theme") ?? (preferred ? "dark" : "light")) === "dark"
-    } catch {
-      return preferred
-    }
-  })
-  useLayoutEffect(() => {
-    document.documentElement.classList.toggle("dark", dark)
-  }, [dark])
-  function change() {
-    setDark(!dark)
-    try {
-      localStorage.setItem("aio-scope-theme", dark ? "light" : "dark")
-    } catch {
-      // File viewers can disallow persistent storage.
-    }
-  }
   return (
-    <Theme.Provider value={{ dark, toggle: change }}>
-      <SidebarProvider defaultOpen={!window.matchMedia("(max-width: 1023px)").matches} style={sizes}>
-        {children}
-      </SidebarProvider>
-    </Theme.Provider>
+    <SidebarProvider defaultOpen={!window.matchMedia("(max-width: 1023px)").matches} style={sizes}>
+      {children}
+    </SidebarProvider>
   )
 }
 
@@ -97,23 +58,5 @@ export function MobileBar({ page }: { page: string }) {
       </Tool>
       AIO Scope<span>{page}</span>
     </div>
-  )
-}
-
-export function ThemeItem() {
-  const { setOpenMobile } = useSidebar()
-  const { dark, toggle } = useContext(Theme)
-  const change = () => {
-    toggle()
-    setOpenMobile(false)
-  }
-  const label = dark ? "浅色模式" : "深色模式"
-  return (
-    <SidebarMenuItem>
-      <SidebarMenuButton tooltip={label} title={label} aria-label="切换主题" onClick={change}>
-        {dark ? <Sun /> : <Moon />}
-        <span>{label}</span>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
   )
 }

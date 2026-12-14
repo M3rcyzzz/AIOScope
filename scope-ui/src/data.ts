@@ -318,6 +318,7 @@ async function portableClip(data: string) {
   block.textContent = data.replaceAll("<", "\\u003c")
   return [
     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
+    '<meta name="color-scheme" content="only light">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     assets,
     '<title>AIO Scope · 片段回放</title></head><body><div id="root"></div>',

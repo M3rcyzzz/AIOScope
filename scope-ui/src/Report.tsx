@@ -35,7 +35,7 @@ import {
   type Step,
 } from "./flight"
 import { ReportPlot } from "./ReportPlot"
-import { MobileBar, ShellProvider, ThemeItem, WorkspaceHeader } from "./shell"
+import { MobileBar, ShellProvider, WorkspaceHeader } from "./shell"
 import { AntTag, Button, Choice, Empty, Grid, Modal, Panel, Tool } from "./ui"
 
 const pages = ["决策时间线", "单步数据", "模型与通道"]
@@ -491,7 +491,6 @@ function ReportView({ data }: { data: Recording }) {
                 <span>读图说明</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
-            <ThemeItem />
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>

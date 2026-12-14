@@ -24,16 +24,10 @@ export function writeTokens(root) {
       .map(([key, token]) => "  --" + prefix + key + ": " + value(token.$value) + ";")
       .join("\n")
   }
-  const css = []
-  for (const mode of ["light", "dark"]) {
-    const { surface, brand, status, extended } = read("color/" + mode).color
-    css.push(mode === "light" ? ":root {" : ":root.dark {", "  color-scheme: " + mode + ";")
-    css.push(vars(surface), vars(brand), vars(status))
-    for (const key of ["text-secondary", "text-tertiary", "bg-tertiary", "bg-accent", "text-placeholder"])
-      css.push("  --tier0-" + key + ": " + value(extended[key].$value) + ";")
-    css.push("}")
-  }
-  css.push(":root {")
+  const { surface, brand, status, extended } = read("color/light").color
+  const css = [":root {", "  color-scheme: only light;", vars(surface), vars(brand), vars(status)]
+  for (const key of ["text-secondary", "text-tertiary", "bg-tertiary", "bg-accent", "text-placeholder"])
+    css.push("  --tier0-" + key + ": " + value(extended[key].$value) + ";")
   for (const [name, group] of entries(base.color.auxiliary))
     css.push("  --series-" + name + ": " + value(group[500].$value) + ";")
   for (const key of ["space", "radius", "shadow", "width", "shell", "duration"])
@@ -74,7 +68,6 @@ export function writeTokens(root) {
   css.push("}")
   writeFileSync("build/tokens.css", css.join("\n") + "\n")
 
-  // AIO's existing mark has a fixed identity, including on dark surfaces.
   // Bake the same colour tokens into the external SVG and the offline data URL.
   const svg = readFileSync("public/icon.svg", "utf8")
   const mark = svg.replace(/\{color\.brand\.[a-z0-9-]+\}/g, (name) => value(name))
@@ -92,7 +85,7 @@ function checkPaints() {
   const named =
     /(?:color|background|stroke|fill)\s*[:=]\s*["']?(?!var\(|transparent\b|currentcolor\b|none\b|inherit\b|initial\b|unset\b|revert\b)[a-z]+(?=\s*(?:!important\s*)?[;}"'])/i
   const utility =
-    /\b(?:text|bg|border|fill|stroke|ring|outline|shadow|accent|caret|from|to|via|decoration)-(?:white\b|black\b|[a-z]+-\d{2,3}\b)|\bdark:(?:bg-|text-|border-|shadow-|fill-|stroke-)/i
+    /\b(?:text|bg|border|fill|stroke|ring|outline|shadow|accent|caret|from|to|via|decoration)-(?:white\b|black\b|[a-z]+-\d{2,3}\b)|\bdark:|\.dark\b|prefers-color-scheme/i
   const paths = readdirSync("src", { recursive: true }).filter((f) => /\.(?:[cm]?[jt]sx?|s?css|svg)$/.test(f))
   for (const path of ["index.html", ...paths.map((p) => "src/" + p)]) {
     const source = readFileSync(path, "utf8")
