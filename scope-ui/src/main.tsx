@@ -9,6 +9,20 @@ import "./report.css"
 import App from "./App"
 import Report from "./Report"
 
-createRoot(document.getElementById("root")!).render(
-  document.body.dataset.view === "flight" ? <Report /> : <App />,
-)
+import { useSyncExternalStore, useLayoutEffect } from "react"
+import { locale, subscribe, tr } from "./i18n"
+
+function Root() {
+  const language = useSyncExternalStore(subscribe, locale)
+  useLayoutEffect(() => {
+    document.documentElement.lang = language
+    document.title =
+      "AIO Scope · " +
+      (document.body.dataset.view === "flight"
+        ? tr("推理报告", "Inference report")
+        : tr("推理观测", "Inference monitor"))
+  }, [language])
+  return document.body.dataset.view === "flight" ? <Report /> : <App />
+}
+
+createRoot(document.getElementById("root")!).render(<Root />)

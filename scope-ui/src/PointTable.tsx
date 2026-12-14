@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import { useRef, useState } from "react"
 import {
   Check,
@@ -24,7 +25,6 @@ import {
   pointLabels,
   pointJSON,
   setRole,
-  priorityOf,
   type PointField,
   type Table,
   type Point,
@@ -54,18 +54,18 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
     }
   }
   return (
-    <Modal wide title="导入点表" close={close}>
+    <Modal wide title={tr("导入点表", "Import tags")} close={close}>
       <div className="stack">
         <div className="row wrap">
           <Button variant="outline" icon={<Upload />} onClick={() => picker.current?.click()}>
-            选择文件
+            {tr("选择文件", "Choose file")}
           </Button>
           <input
             ref={picker}
             hidden
             type="file"
             accept=".csv,.tsv,.txt,.json"
-            aria-label="导入点表文件"
+            aria-label={tr("导入点表文件", "Import tag file")}
             onChange={async (e) => {
               const file = e.target.files?.[0]
               e.target.value = ""
@@ -76,23 +76,26 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
                 fail("")
               } catch {
                 set("")
-                fail("请检查文件可读且不超过 512 KiB")
+                fail(tr("请检查文件可读且不超过 512 KiB", "Select a readable file up to 512 KiB"))
               }
             }}
           />
           <Button variant="outline" icon={<Download />} onClick={() => saveTable()}>
-            CSV 模板
+            {tr("CSV 模板", "CSV template")}
           </Button>
-          <CopyButton label="复制 JSON 模板" value={pointJSON()} />
+          <CopyButton label={tr("复制 JSON 模板", "Copy JSON template")} value={pointJSON()} />
           <Button variant="ghost" icon={<FileJson />} onClick={() => saveJson()}>
-            下载 JSON 模板
+            {tr("下载 JSON 模板", "Download JSON template")}
           </Button>
         </div>
         <Textarea
           className="code-area"
           value={raw}
-          aria-label="粘贴点表"
-          placeholder="粘贴带表头的 Excel、CSV 或点表 JSON"
+          aria-label={tr("粘贴点表", "Paste tags")}
+          placeholder={tr(
+            "粘贴带表头的 Excel、CSV 或点表 JSON",
+            "Paste Excel or CSV with headers, or JSON tags",
+          )}
           onChange={(e) => {
             set(e.target.value)
             fail("")
@@ -106,16 +109,17 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
           result && (
             <div role="status">
               <b>
-                {result.cv.length} 个 CV · {result.mv.length} 个 MV · {pairingInfo(result).counts} 组配对
+                {result.cv.length} {tr("个 CV", "CV")} · {result.mv.length} {tr("个 MV", "MV")} ·{" "}
+                {pairingInfo(result).counts} {tr("组配对", "pairs")}
               </b>
-              <p>CV　{result.cv.map((r) => r.id + " (" + r.unit + ")").join("、")}</p>
-              <p>MV　{result.mv.map((r) => r.id + " (" + r.unit + ")").join("、")}</p>
+              <p>CV　{result.cv.map((r) => r.id + " (" + r.unit + ")").join(tr("、", ", "))}</p>
+              <p>MV　{result.mv.map((r) => r.id + " (" + r.unit + ")").join(tr("、", ", "))}</p>
             </div>
           )
         )}
         <div className="row end wrap">
           <Button variant="outline" onClick={close}>
-            取消
+            {tr("取消", "Cancel")}
           </Button>
           <Button
             icon={<Check />}
@@ -125,7 +129,9 @@ function Files({ close, apply, current }: { close: () => void; apply: (t: Table)
               if (result) apply(result)
             }}
           >
-            {current ? "替换点表和配对" : "导入到草稿"}
+            {current
+              ? tr("替换点表和配对", "Replace tags and pairings")
+              : tr("导入到草稿", "Import into draft")}
           </Button>
         </div>
       </div>
@@ -140,15 +146,18 @@ function saveJson(t?: Table) {
 }
 function Export({ t, close }: { t?: Table; close: () => void }) {
   const [issue, fail] = useState("")
-  const title = t ? "导出点表" : "获取空白模板"
+  const title = t ? tr("导出点表", "Export tags") : tr("获取空白模板", "Blank template")
   const text = pointJSON(t)
   return (
     <Modal wide title={title} close={close}>
       <div className="stack">
         <div className="row wrap">
-          <CopyButton label={t ? "复制点表 JSON" : "复制 JSON 模板"} value={text} />
+          <CopyButton
+            label={t ? tr("复制点表 JSON", "Copy tags as JSON") : tr("复制 JSON 模板", "Copy JSON template")}
+            value={text}
+          />
           <Button variant="outline" icon={<Download />} onClick={() => saveJson(t)}>
-            下载 JSON
+            {tr("下载 JSON", "Download JSON")}
           </Button>
           <Button
             variant="outline"
@@ -161,7 +170,7 @@ function Export({ t, close }: { t?: Table; close: () => void }) {
               }
             }}
           >
-            下载 CSV
+            {tr("下载 CSV", "Download CSV")}
           </Button>
         </div>
         {issue && (
@@ -169,7 +178,7 @@ function Export({ t, close }: { t?: Table; close: () => void }) {
             {issue}
           </p>
         )}
-        <Textarea className="code-area" readOnly aria-label="点表 JSON" value={text} />
+        <Textarea className="code-area" readOnly aria-label={tr("点表 JSON", "Tags (JSON)")} value={text} />
       </div>
     </Modal>
   )
@@ -248,6 +257,7 @@ export function PointTable({
     if (kind === "cv")
       change({
         cv: rows,
+        ...(remove ? { mv: t.mv.map((m, j) => (t.pairs[index][j] ? { ...m, direction: "0" } : m)) } : {}),
         pairs: remove ? t.pairs.filter((_, j) => j !== index) : [...t.pairs, t.mv.map(() => 0)],
       })
     else
@@ -280,7 +290,13 @@ export function PointTable({
       )
     const unit = catalog.get(r.id)
     const scale = autoScale(r)
-    const bounds = cv ? (track ? "量程" : r.role === "zone" ? "区间" : "参考") : "设定"
+    const bounds = cv
+      ? track
+        ? tr("量程", "Span ")
+        : r.role === "zone"
+          ? tr("区间", "Range ")
+          : tr("参考", "Ref ")
+      : tr("设定", "Limit ")
     const input = (
       field: Exclude<PointField, "direction" | "role" | "unit">,
       text: string = pointLabels[field],
@@ -308,17 +324,26 @@ export function PointTable({
         {message(field)}
       </label>
     )
-    const advanced = !!r.scale || !!r.tol || (!!r.priority && +r.priority !== (track ? 1 : 0))
+    const manual = !!r.manualScale || !!r.scale
+    const advanced = manual || !!r.tol || (!!r.priority && +r.priority !== (track ? 1 : 0))
     return (
       <div className="point-row" key={revision + "-" + i}>
         <div className={"point-grid " + kind}>
           <div className="point-number">{name}</div>
-          {input("id", "点名", catalog.size ? "选点或输入" : cv ? "如 TIC101" : "如 FV101")}
+          {input(
+            "id",
+            tr("点名", "Tag"),
+            catalog.size
+              ? tr("选点或输入", "Select or enter")
+              : cv
+                ? tr("如 TIC101", "e.g. TIC101")
+                : tr("如 FV101", "e.g. FV101"),
+          )}
           <div className="point-field point-unit">
-            {title("单位")}
+            {title(tr("单位", "Unit"))}
             <UnitSelect
               id={key("unit")}
-              label={label("单位")}
+              label={label(tr("单位", "Unit"))}
               value={r.unit}
               options={options}
               invalid={!!err("unit")}
@@ -328,13 +353,13 @@ export function PointTable({
             {message("unit")}
             {unit && unit !== r.unit && !r.unitConfirmed && (
               <small className="warn">
-                点表为 {unit}{" "}
+                {tr("点表为", "Imported unit")} {unit}{" "}
                 <button
                   type="button"
                   className="underline"
                   onClick={() => update(r, i, { unit, linkedUnit: true })}
                 >
-                  采用
+                  {tr("采用", "Use")}
                 </button>{" "}
                 {r.unit && (
                   <button
@@ -342,7 +367,7 @@ export function PointTable({
                     className="underline"
                     onClick={() => update(r, i, { unitConfirmed: true })}
                   >
-                    保留当前
+                    {tr("保留当前", "Keep current")}
                   </button>
                 )}
               </small>
@@ -350,46 +375,40 @@ export function PointTable({
           </div>
           {cv && (
             <label className="point-field point-role">
-              {title("模式", false)}
+              {title(tr("模式", "Mode"), false)}
               <Choice
-                label={label("模式")}
+                label={label(tr("模式", "Mode"))}
                 id={key("role")}
-                options={["跟踪", "区间", "扰动"]}
+                options={[tr("跟踪", "Tracking"), tr("区间", "Range"), tr("扰动", "Disturbance")]}
                 index={roleCodes.indexOf(r.role)}
                 onChange={(v) => update(r, i, setRole(r, roleCodes[v]))}
               />
             </label>
           )}
-          {input("min", bounds + "下限")}
-          {input("max", bounds + "上限")}
+          {input("min", bounds + tr("下限", "min"))}
+          {input("max", bounds + tr("上限", "max"))}
           {cv ? (
             track ? (
-              input("precision", "期望控制精度", "单侧精度")
+              input("precision", tr("期望控制精度", "Target accuracy"), tr("单侧精度", "Accuracy"))
             ) : (
               <div className="point-field midpoint">
-                {title("参考中点", false)}
+                {title(tr("参考中点", "Midpoint"), false)}
                 <span>
-                  {Number.isFinite(scale) ? fmt((+r.min + +r.max) / 2) + " " + r.unit : "由上下限计算"}
+                  {Number.isFinite(scale)
+                    ? fmt((+r.min + +r.max) / 2) + " " + r.unit
+                    : tr("由上下限计算", "From limits")}
                 </span>
               </div>
             )
           ) : (
-            input("slew", "每拍最大变化量")
-          )}
-          {!cv && (
-            <label className="point-field point-direction">
-              {title("作用方向", false)}
-              <Choice
-                label={label("作用方向")}
-                id={key("direction")}
-                options={["未知", "正向", "反向"]}
-                index={["0", "1", "-1"].indexOf(r.direction)}
-                onChange={(v) => update(r, i, { direction: ["0", "1", "-1"][v] })}
-              />
-            </label>
+            input("slew", tr("每拍最大变化量", "Max change/step"))
           )}
           <div className="point-remove">
-            <Tool label={"移除 " + name} disabled={t[kind].length === 1} onClick={() => resize(kind, i)}>
+            <Tool
+              label={tr("移除 ", "Remove ") + name}
+              disabled={t[kind].length === 1}
+              onClick={() => resize(kind, i)}
+            >
               <Trash2 />
             </Tool>
           </div>
@@ -398,34 +417,37 @@ export function PointTable({
           <details className="point-advanced">
             <summary>
               <Settings2 />
-              高级设置{advanced && " · 已自定义"}
+              {tr("高级设置", "Advanced")}
+              {advanced && tr(" · 已自定义", " · Custom")}
             </summary>
             <div className="advanced-fields">
-              {input(
-                "scale",
-                "手动覆盖标度",
-                Number.isFinite(scale) && scale > 0 ? "自动 " + fmt(scale) : "自动计算",
-                false,
+              <div className="point-field">
+                {title(tr("标度", "Scale"), false)}
+                <Choice
+                  label={label(tr("标度模式", "Scale mode"))}
+                  options={[tr("自动", "Automatic"), tr("手动", "Manual")]}
+                  index={manual ? 1 : 0}
+                  onChange={(v) => {
+                    update(r, i, { manualScale: v === 1, scale: v && scale > 0 ? String(scale) : "" })
+                    if (v) requestAnimationFrame(() => locateField(key("scale")))
+                  }}
+                />
+              </div>
+              {manual ? (
+                input("scale", tr("手动标度", "Manual scale"))
+              ) : (
+                <div className="point-field midpoint">
+                  {title(track ? tr("单侧精度", "One-sided accuracy") : tr("区间半宽", "Half range"), false)}
+                  <span>
+                    <output aria-label={label(tr("自动标度", "Automatic scale"))}>
+                      {scale > 0 ? fmt(scale) + " " + r.unit : "—"}
+                    </output>
+                  </span>
+                </div>
               )}
-              {!track && input("tol", "模型容差", "默认与标度相同", false)}
-              {input("priority", "优先级", "默认 " + (track ? 1 : 0), false)}
-              <Button
-                variant="outline"
-                disabled={!r.scale && !r.priority && !r.tol}
-                onClick={() => update(r, i, { scale: "", tol: "", priority: "" })}
-              >
-                恢复自动
-              </Button>
-            </div>
-            <div className="row context wrap">
-              <span>
-                标度 {r.scale || (scale > 0 ? fmt(scale) : "—")} {r.unit}
-              </span>
-              <span>
-                模型容差 {track ? r.precision || "—" : r.tol || r.scale || (scale > 0 ? fmt(scale) : "—")}{" "}
-                {r.unit}
-              </span>
-              <span>优先级 {priorityOf(r)}</span>
+              {!track &&
+                input("tol", tr("模型容差", "Tolerance"), tr("默认与标度相同", "Same as scale"), false)}
+              {input("priority", tr("优先级", "Priority"), tr("默认 ", "Default ") + (track ? 1 : 0), false)}
             </div>
           </details>
         )}
@@ -436,7 +458,9 @@ export function PointTable({
     <>
       <div className="row between wrap">
         <div className="row wrap">
-          <span>{required} 必填</span>
+          <span>
+            {required} {tr("必填", "Required")}
+          </span>
           {issues.length ? (
             <Button
               variant="ghost"
@@ -446,28 +470,29 @@ export function PointTable({
                 if (issues[0].field) locateField(issues[0].field)
               }}
             >
-              待完善 {issues.length} 项
+              {tr("待完善 " + issues.length + " 项", "Issues · " + issues.length)}
             </Button>
           ) : (
             <span className="row">
               <Check />
-              点表完整
+              {tr("点表完整", "Tags complete")}
             </span>
           )}
         </div>
         <div className="row wrap">
           <Button variant="outline" icon={<ClipboardPaste />} onClick={() => show("import")}>
-            导入点表
+            {tr("导入点表", "Import tags")}
           </Button>
           <Button variant="outline" icon={<Ruler />} onClick={() => show("units")}>
-            匹配单位{catalog.size ? " · " + catalog.size : ""}
+            {tr("匹配单位", "Match units")}
+            {catalog.size ? " · " + catalog.size : ""}
           </Button>
           <Button
             variant="outline"
             icon={<Download />}
             onClick={() => show(issues.length ? "template" : "export")}
           >
-            {issues.length ? "获取模板" : "导出点表"}
+            {issues.length ? tr("获取模板", "Template") : tr("导出点表", "Export tags")}
           </Button>
         </div>
       </div>
@@ -489,17 +514,24 @@ export function PointTable({
             <div className="row between wrap">
               <div className="row wrap">
                 <h2>
-                  {cv ? "被控变量 CV" : "操纵变量 MV"} · {rows.length}
+                  {cv
+                    ? tr("被控变量 CV", "Controlled variables (CV)")
+                    : tr("操纵变量 MV", "Manipulated variables (MV)")}{" "}
+                  · {rows.length}
                 </h2>
-                {!cv && <span>{period} ms / 拍</span>}
+                {!cv && (
+                  <span>
+                    {period} {tr("ms / 拍", "ms / step")}
+                  </span>
+                )}
               </div>
               <Button variant="outline" icon={<Plus />} disabled={full} onClick={() => resize(kind)}>
-                添加 {kind.toUpperCase()}
+                {tr("添加", "Add")} {kind.toUpperCase()}
               </Button>
             </div>
             {full && (
               <p role="status" className="warn">
-                已达通道数量或配对矩阵上限
+                {tr("已达通道数量或配对矩阵上限", "Channel or pairing limit reached")}
               </p>
             )}
             {rows.map(renderPoint)}

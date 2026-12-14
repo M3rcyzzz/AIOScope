@@ -189,9 +189,10 @@ button.limit {
   padding: 16px;
   align-items: center;
   height: var(--ds-space-16);
-  gap: 12px;
+  gap: var(--ds-space-2);
 }
 .brand strong {
+  white-space: nowrap;
   font: var(--ds-label);
   font-weight: 600;
   flex: 1;
@@ -821,12 +822,6 @@ label {
 [data-sidebar="sidebar"][data-mobile="true"] {
   max-width: 100%;
 }
-.gate {
-  width: min(100%, 480px);
-}
-.gate > div {
-  width: 100%;
-}
 .modal {
   max-width: min(var(--ds-width-dialog-sm), 100% - 32px);
   border-radius: var(--ds-radius-md);
@@ -851,12 +846,6 @@ label {
 }
 .modal [data-slot="dialog-description"] {
   color: var(--tier0-text-secondary);
-}
-.copy {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  line-height: 24px;
 }
 .mini-chart {
   display: flex;

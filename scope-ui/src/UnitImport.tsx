@@ -1,3 +1,4 @@
+import { locale, tr } from "./i18n"
 import { useMemo, useRef, useState } from "react"
 import { Check, Upload } from "lucide-react"
 import { Textarea } from "@tier0/ui/textarea"
@@ -61,13 +62,26 @@ type Sheet = {
   json: boolean
 }
 
+// Keep the error bilingual without holding the imported file in component state.
+class SheetError extends Error {
+  constructor(
+    readonly zh: string,
+    readonly en: string,
+  ) {
+    super(zh)
+  }
+}
+
 // Never retain a whole connection profile in the dialog or feed it to a generic table renderer.
 function readJson(raw: string): Sheet {
   let value: unknown
   try {
     value = JSON.parse(raw)
   } catch {
-    throw new Error("JSON 格式有误，请核对引号、逗号和括号。")
+    throw new SheetError(
+      "JSON 格式有误，请核对引号、逗号和括号。",
+      "Check the quotes, commas and brackets in the JSON.",
+    )
   }
   if (object(value) && Object.hasOwn(value, "profile")) value = value.profile
   if (object(value)) {
@@ -81,25 +95,37 @@ function readJson(raw: string): Sheet {
     }
   }
   if (!Array.isArray(value) || !value.length)
-    throw new Error("请提供非空的点位数组，或含 points、cv / mv 的 JSON 点表。")
+    throw new SheetError(
+      "请提供非空的点位数组，或含 points、cv / mv 的 JSON 点表。",
+      "Provide an array of tags or a JSON object with points, cv or mv.",
+    )
   const rows = value.map((row: unknown, i) => {
     if (!object(row) || typeof row.id !== "string" || typeof row.unit !== "string")
-      throw new Error("第 " + (i + 1) + ' 项需要字符串 id 和 unit。无量纲请填 "1"。')
+      throw new SheetError(
+        `第 ${i + 1} 项需要字符串 id 和 unit。无量纲请填 "1"。`,
+        `Item ${i + 1} needs string values for id and unit. Use "1" for dimensionless values.`,
+      )
     return { line: i + 1, cells: [row.id, row.unit] }
   })
   return { columns: ["id", "unit"], rows, id: 0, unit: 1, json: true }
 }
 
 function readSheet(input: string): Sheet {
-  if (new TextEncoder().encode(input).length > maxBytes) throw new Error("点表不能超过 512 KiB。")
+  if (new TextEncoder().encode(input).length > maxBytes)
+    throw new SheetError("点表不能超过 512 KiB。", "The tag list must be 512 KiB or smaller.")
   const raw = input.replace(/^\uFEFF/, "")
   if (/^\s*[\[{]/.test(raw)) return readJson(raw)
   const lines = raw.split(/\r\n?|\n/)
   const first = lines.findIndex((s) => s.trim())
-  if (first < 0) throw new Error("请粘贴含表头和数据的点表。")
+  if (first < 0)
+    throw new SheetError("请粘贴含表头和数据的点表。", "Paste the tag list, including its header.")
   const delim = lines[first].includes("\t") ? "\t" : ","
   const headers = splitLine(lines[first], delim)
-  if (headers.length < 2) throw new Error("请带表头复制至少两列，以制表符或逗号分隔。")
+  if (headers.length < 2)
+    throw new SheetError(
+      "请带表头复制至少两列，以制表符或逗号分隔。",
+      "Copy at least two columns with headers, separated by tabs or commas.",
+    )
   const keep = headers.flatMap((title, i) =>
     /密码|密钥|私钥|令牌|凭据|口令|账号|用户名|password|passwd|credential|secret|token|username|apikey|privatekey|authorization/i.test(
       headerKey(title),
@@ -108,7 +134,11 @@ function readSheet(input: string): Sheet {
       : [i],
   )
   const columns = keep.map((i) => headers[i])
-  if (columns.length < 2) throw new Error("未找到可用的点名和单位列。请只复制这两列。")
+  if (columns.length < 2)
+    throw new SheetError(
+      "未找到可用的点名和单位列。请只复制这两列。",
+      "Could not find tag and unit columns. Copy just those two columns.",
+    )
   function detect(labels: Set<string>) {
     const matches = columns.flatMap((title, i) => (labels.has(headerKey(title)) ? [i] : []))
     return matches.length === 1 ? matches[0] : -1
@@ -120,13 +150,23 @@ function readSheet(input: string): Sheet {
     try {
       cells = splitLine(lines[i], delim, false)
     } catch {
-      throw new Error("第 " + (i + 1) + " 行引号未闭合，请检查原表。")
+      throw new SheetError(
+        `第 ${i + 1} 行引号未闭合，请检查原表。`,
+        `Check row ${i + 1} for an unclosed quote.`,
+      )
     }
     if (cells.length !== headers.length)
-      throw new Error("第 " + (i + 1) + " 行列数与表头不符，请重新复制完整区域。")
+      throw new SheetError(
+        `第 ${i + 1} 行列数与表头不符，请重新复制完整区域。`,
+        `Row ${i + 1} has a different column count from the header. Copy the full range again.`,
+      )
     rows.push({ line: i + 1, cells: keep.map((j) => cells[j]) })
   }
-  if (!rows.length) throw new Error("只有表头，请一并复制点名和单位。")
+  if (!rows.length)
+    throw new SheetError(
+      "只有表头，请一并复制点名和单位。",
+      "Only the header was found. Include the tags and units.",
+    )
   return { columns, rows, id: detect(idHeaders), unit: detect(unitHeaders), json: false }
 }
 
@@ -135,29 +175,35 @@ function validate(sheet: Sheet) {
   const catalog = new Map<string, string>()
   const first = new Map<string, number>()
   const errors: string[] = []
-  const where = (line: number) => "第 " + line + (json ? " 项" : " 行")
-  if (id < 0 || unit < 0) errors.push("请选择点名列和单位列。")
-  else if (id === unit) errors.push("点名和单位须分别选取不同列。")
+  const where = (line: number) =>
+    json ? tr(`第 ${line} 项`, `Item ${line}`) : tr(`第 ${line} 行`, `Row ${line}`)
+  if (id < 0 || unit < 0) errors.push(tr("请选择点名列和单位列。", "Select the tag and unit columns."))
+  else if (id === unit)
+    errors.push(tr("点名和单位须分别选取不同列。", "Choose separate columns for tags and units."))
   else
     for (const { line, cells } of rows) {
       const name = cells[id],
         value = cells[unit]
       if (!validPointName(name)) {
-        errors.push(where(line) + "点名无效。请核对空格、长度和字符。")
+        errors.push(
+          tr(
+            `${where(line)}点名无效。请核对空格、长度和字符。`,
+            `${where(line)} has an invalid tag. Check spaces, length and characters.`,
+          ),
+        )
       } else if (!validUnit(value)) {
-        errors.push(where(line) + " " + name + " 单位缺失或格式有误。无量纲请填 1。")
+        errors.push(
+          tr(
+            `${where(line)} ${name} 单位缺失或格式有误。无量纲请填 1。`,
+            `${where(line)} needs a valid unit for ${name}. Use 1 for dimensionless values.`,
+          ),
+        )
       } else if (catalog.has(name) && catalog.get(name) !== value) {
         errors.push(
-          name +
-            " 在" +
-            where(first.get(name)!) +
-            "为「" +
-            catalog.get(name) +
-            "」，" +
-            where(line) +
-            "为「" +
-            value +
-            "」。请先统一源表中的单位。",
+          tr(
+            `${name} 在${where(first.get(name)!)}为「${catalog.get(name)}」，${where(line)}为「${value}」。请先统一源表中的单位。`,
+            `${name} uses “${catalog.get(name)}” in ${where(first.get(name)!)} and “${value}” in ${where(line)}. Use the same unit in both.`,
+          ),
         )
       } else if (!catalog.has(name)) {
         first.set(name, line)
@@ -178,11 +224,16 @@ function MatchPreview({ catalog, table }: { catalog: Map<string, string>; table:
   const extra = Array.from(catalog.keys()).filter((name) => !names.has(name))
   const [page, setPage] = useState(0)
   const details = [
-    ...conflicts.map((p) => [p.id, p.unit, catalog.get(p.id), <span className="warn">冲突，待确认</span>]),
-    ...fills.map((p) => [p.id, "—", catalog.get(p.id), "待补单位"]),
-    ...missing.map((p) => [p.id, p.unit || "—", "—", "未命中"]),
-    ...same.map((p) => [p.id, p.unit, p.unit, "一致"]),
-    ...extra.map((id) => [id, "—", catalog.get(id), "待录入点名"]),
+    ...conflicts.map((p) => [
+      p.id,
+      p.unit,
+      catalog.get(p.id),
+      <span className="warn">{tr("冲突，待确认", "Review conflict")}</span>,
+    ]),
+    ...fills.map((p) => [p.id, "—", catalog.get(p.id), tr("待补单位", "Will fill")]),
+    ...missing.map((p) => [p.id, p.unit || "—", "—", tr("未命中", "No match")]),
+    ...same.map((p) => [p.id, p.unit, p.unit, tr("一致", "Match")]),
+    ...extra.map((id) => [id, "—", catalog.get(id), tr("待录入点名", "Unused tag")]),
   ]
   const size = 6
   const pages = Math.ceil(details.length / size)
@@ -191,26 +242,37 @@ function MatchPreview({ catalog, table }: { catalog: Map<string, string>; table:
     <div className="grid min-w-0 gap-2">
       <div className="row wrap between" role="status">
         <strong>
-          来源 {catalog.size} 个点 · 已匹配 {matched.length} / {points.length}
+          {tr(
+            `来源 ${catalog.size} 个点 · 已匹配 ${matched.length} / ${points.length}`,
+            `Source tags ${catalog.size} · Matched ${matched.length} / ${points.length}`,
+          )}
         </strong>
         <span>
-          待补单位 {fills.length} · 冲突 {conflicts.length} · 未命中 {missing.length}
+          {tr(
+            `待补单位 ${fills.length} · 冲突 ${conflicts.length} · 未命中 ${missing.length}`,
+            `To fill ${fills.length} · Conflicts ${conflicts.length} · Unmatched ${missing.length}`,
+          )}
         </span>
       </div>
       <Grid
-        headers={["点名", "当前单位", "来源单位", "处理"]}
+        headers={[
+          tr("点名", "Tag"),
+          tr("当前单位", "Current unit"),
+          tr("来源单位", "Source unit"),
+          tr("处理", "Status"),
+        ]}
         rows={details.slice(current * size, (current + 1) * size)}
       />
       {pages > 1 && (
         <div className="row end">
           <Button variant="ghost" disabled={!current} onClick={() => setPage(current - 1)}>
-            上一页
+            {tr("上一页", "Previous")}
           </Button>
           <small>
             {current + 1} / {pages}
           </small>
           <Button variant="ghost" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>
-            下一页
+            {tr("下一页", "Next")}
           </Button>
         </div>
       )}
@@ -230,16 +292,18 @@ export function UnitImport({
   const picker = useRef<HTMLInputElement>(null)
   const seq = useRef(0)
   const [sheet, setSheet] = useState<Sheet>()
-  const [error, setError] = useState("")
+  const [error, setError] = useState<SheetError>()
   const [busy, setBusy] = useState(false)
-  const result = useMemo(() => sheet && validate(sheet), [sheet])
+  const language = locale()
+  const result = useMemo(() => sheet && validate(sheet), [sheet, language])
   async function read(source: File | string) {
     const generation = ++seq.current
     setSheet(undefined)
-    setError("")
+    setError(undefined)
     setBusy(true)
     try {
-      if (typeof source !== "string" && source.size > maxBytes) throw new Error("点表不能超过 512 KiB。")
+      if (typeof source !== "string" && source.size > maxBytes)
+        throw new SheetError("点表不能超过 512 KiB。", "The tag list must be 512 KiB or smaller.")
       const text =
         typeof source === "string"
           ? source
@@ -248,57 +312,68 @@ export function UnitImport({
     } catch (e) {
       if (generation === seq.current)
         setError(
-          e instanceof TypeError || e instanceof DOMException
-            ? "文件无法读取，请先另存为 UTF-8。"
-            : (e as Error).message,
+          e instanceof SheetError
+            ? e
+            : e instanceof TypeError || e instanceof DOMException
+              ? new SheetError(
+                  "文件无法读取，请先另存为 UTF-8。",
+                  "Could not read the file. Save it as UTF-8 and try again.",
+                )
+              : new SheetError("请核对表头和分隔符。", "Check the column headers and delimiters."),
         )
     } finally {
       if (generation === seq.current) setBusy(false)
     }
   }
-  const options = ["请选择", ...(sheet?.columns.map((s, i) => i + 1 + " · " + (s || "无表头")) ?? [])]
+  const options = [
+    tr("请选择", "Select"),
+    ...(sheet?.columns.map((s, i) => i + 1 + " · " + (s || tr("无表头", "Untitled"))) ?? []),
+  ]
   return (
-    <Modal wide title="按点名匹配单位" close={close}>
+    <Modal wide title={tr("按点名匹配单位", "Match units by tag")} close={close}>
       <div className="grid min-w-0 gap-3">
         <div className="row wrap">
           <Button variant="outline" icon={<Upload />} onClick={() => picker.current?.click()}>
-            选择文件
+            {tr("选择文件", "Choose file")}
           </Button>
           <input
             type="file"
             hidden
             ref={picker}
             accept=".csv,.tsv,.txt,.json"
-            aria-label="导入单位文件"
+            aria-label={tr("导入单位文件", "Import a unit list")}
             onChange={(e) => {
               const file = e.target.files?.[0]
               e.target.value = ""
               if (file) void read(file)
             }}
           />
-          <CopyButton value={template} label="复制单位 JSON 模板" />
+          <CopyButton value={template} label={tr("复制单位 JSON 模板", "Copy unit JSON template")} />
         </div>
         <Textarea
           className="code-area"
           value=""
-          aria-label="粘贴单位点表"
-          placeholder="粘贴点名和单位两列（含表头）或 JSON"
+          aria-label={tr("粘贴单位点表", "Paste a unit list")}
+          placeholder={tr(
+            "粘贴点名和单位两列（含表头）或 JSON",
+            "Paste tag and unit columns with headers, or paste JSON",
+          )}
           onPaste={(e) => {
             e.preventDefault()
             void read(e.clipboardData.getData("text/plain"))
           }}
           onChange={(e) => void read(e.target.value)}
         />
-        {busy && <p role="status">正在读取点表…</p>}
+        {busy && <p role="status">{tr("正在读取点表…", "Reading tag list…")}</p>}
         {error && (
           <p role="alert" className="bad">
-            {error}
+            {tr(error.zh, error.en)}
           </p>
         )}
         {sheet && !sheet.json && (
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             {(["id", "unit"] as const).map((key) => {
-              const label = key === "id" ? "点名列" : "单位列"
+              const label = key === "id" ? tr("点名列", "Tag column") : tr("单位列", "Unit column")
               return (
                 <div key={key} className="grid min-w-0 gap-1 [&_button]:w-full [&_button]:min-w-0">
                   <strong>{label}</strong>
@@ -321,7 +396,14 @@ export function UnitImport({
                   {msg}
                 </p>
               ))}
-              {result.errors.length > 8 && <p>共 {result.errors.length} 处问题，请修正后重新导入。</p>}
+              {result.errors.length > 8 && (
+                <p>
+                  {tr(
+                    `共 ${result.errors.length} 处问题，请修正后重新导入。`,
+                    `Fix all ${result.errors.length} issues and import again.`,
+                  )}
+                </p>
+              )}
             </div>
           ) : (
             <MatchPreview
@@ -332,7 +414,7 @@ export function UnitImport({
           ))}
         <div className="row wrap end">
           <Button variant="outline" onClick={close}>
-            取消
+            {tr("取消", "Cancel")}
           </Button>
           <Button
             variant="primary"
@@ -342,7 +424,7 @@ export function UnitImport({
               if (result && !result.errors.length) apply(result.catalog)
             }}
           >
-            导入单位
+            {tr("导入单位", "Import units")}
           </Button>
         </div>
       </div>

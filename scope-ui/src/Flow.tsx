@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import { useState } from "react"
 import { ArrowRight, ChevronRight } from "lucide-react"
 import { Button, Panel } from "./ui"
@@ -51,7 +52,7 @@ function Model({ f, history, open }: { f: Frame; history: Frame[]; open: () => v
     .slice(-24)
     .map((item) => item.mv.reduce((best, x) => (Math.abs(x.move) > Math.abs(best) ? x.move : best), 0))
   return (
-    <Button variant="ghost" className="model" onClick={open} title="查看本拍决策">
+    <Button variant="ghost" className="model" onClick={open} title={tr("查看本拍决策", "View decision")}>
       <span className="model-name" title={f.model}>
         {f.model.split(" · ")[0]}
       </span>
@@ -115,8 +116,8 @@ function InputRow({
         c.id,
         c.name,
         roles[c.role],
-        c.value == null ? "缺测" : fmt(c.value) + " " + c.unit,
-        "查看详情",
+        c.value == null ? tr("缺测", "Missing") : fmt(c.value) + " " + c.unit,
+        tr("查看详情", "View details"),
       ].join(" · ")}
       onClick={open}
       onMouseEnter={hover}
@@ -135,16 +136,16 @@ function InputRow({
         }
       >
         <b>
-          {c.value == null ? "缺测" : fmt(c.value)} <small>{c.unit}</small>
+          {c.value == null ? tr("缺测", "Missing") : fmt(c.value)} <small>{c.unit}</small>
         </b>
         <small>
           {c.value == null || c.age > history.at(-1)!.dt
-            ? "滞后 " + fmt(c.age, 1) + " s"
+            ? tr("滞后 ", "Lag ") + fmt(c.age, 1) + " s"
             : c.role === "track"
-              ? "目标 " + fmt(c.target)
+              ? tr("目标 ", "SP ") + fmt(c.target)
               : c.role === "zone"
                 ? fmt(c.lo, 1) + " – " + fmt(c.hi, 1)
-                : "测量扰动"}
+                : tr("测量扰动", "Measured DV")}
         </small>
       </span>
     </Button>
@@ -172,19 +173,28 @@ function OutputRow({
       onClick={open}
       onMouseEnter={hover}
       onFocus={hover}
-      title={m.name + " · " + fmt(m.value, 3) + " → " + fmt(value, 3) + " " + m.unit + " · 查看动作分解"}
+      title={
+        m.name +
+        " · " +
+        fmt(m.value, 3) +
+        " → " +
+        fmt(value, 3) +
+        " " +
+        m.unit +
+        tr(" · 查看动作分解", " · View move details")
+      }
     >
       <span className="row between">
         <b>{m.name}</b>
         <small className={!valid ? "bad" : limited ? "warn" : ""}>
-          {!valid ? "无效" : limited ? "已限幅" : m.id}
+          {!valid ? tr("无效", "Invalid") : limited ? tr("已限幅", "Limited") : m.id}
         </small>
       </span>
       <span className="row movement">
-        <span className="sr-only">当前位置</span>
+        <span className="sr-only">{tr("当前位置", "Current position")}</span>
         <span className={outside(m) ? "bad" : ""}>{fmt(m.value, 3)}</span>
         <ArrowRight />
-        <span className="sr-only">限幅建议</span>
+        <span className="sr-only">{tr("限幅建议", "Limited proposal")}</span>
         <strong>
           {fmt(value, 3)}
           <small> {m.unit}</small>
@@ -230,27 +240,33 @@ export function Flow({
     <Panel className="flow" onMouseLeave={() => setHot("")} onBlur={() => setHot("")}>
       <div className="row between section-head">
         <div className="row flow-title">
-          <h2>单拍推理</h2>
+          <h2>{tr("单拍推理", "Inference step")}</h2>
           <small title={summary}>{summary}</small>
         </div>
         <div className="row flow-links">
           {f.trace && (
             <Button variant="link" className="px-0" onClick={info}>
-              查看本拍决策
+              {tr("查看本拍决策", "View decision")}
             </Button>
           )}
           <Button variant="ghost" className={limited ? "more extent" : "more"} onClick={all}>
             {limited
-              ? `输入 ${cv.length}/${f.cv.length} · 输出 ${mv.length}/${f.mv.length} · 置顶变量`
-              : `${f.cv.length} 路输入 · ${f.mv.length} 路输出`}{" "}
+              ? tr(
+                  `输入 ${cv.length}/${f.cv.length} · 输出 ${mv.length}/${f.mv.length} · 置顶变量`,
+                  `In ${cv.length}/${f.cv.length} · Out ${mv.length}/${f.mv.length} · Pin variables`,
+                )
+              : tr(
+                  `${f.cv.length} 路输入 · ${f.mv.length} 路输出`,
+                  `Inputs ${f.cv.length} · Outputs ${f.mv.length}`,
+                )}{" "}
             <ChevronRight />
           </Button>
         </div>
       </div>
       <div className="flow-titles">
-        <small>观测输入</small>
-        <small>推理耗时</small>
-        <small>当前位置 → 限幅建议</small>
+        <small>{tr("观测输入", "Inputs")}</small>
+        <small>{tr("推理耗时", "Latency")}</small>
+        <small>{tr("当前位置 → 限幅建议", "Current → Limited proposal")}</small>
       </div>
       <div className="map">
         <div className="ports">

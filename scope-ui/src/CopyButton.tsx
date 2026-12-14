@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import { useEffect, useState } from "react"
 import { Check, Copy } from "lucide-react"
 import { Textarea } from "@tier0/ui/textarea"
@@ -32,10 +33,13 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
           }
         }}
       >
-        <span aria-live="polite">{done ? "已复制" : label}</span>
+        <span aria-live="polite">{done ? tr("已复制", "Copied") : label}</span>
       </Button>
       {manual && (
-        <Modal title="剪贴板不可用，请手动复制" close={() => show(false)}>
+        <Modal
+          title={tr("剪贴板不可用，请手动复制", "Clipboard unavailable. Copy the text manually.")}
+          close={() => show(false)}
+        >
           <Textarea
             className="code-area"
             aria-label={label}
@@ -47,7 +51,7 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
           />
           <div className="row end">
             <Button variant="primary" onClick={() => show(false)}>
-              完成
+              {tr("完成", "Done")}
             </Button>
           </div>
         </Modal>

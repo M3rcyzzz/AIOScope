@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import { Button } from "@tier0/ui/button"
 import { Card } from "@tier0/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@tier0/ui/select"
@@ -39,7 +40,7 @@ export function Choice({
       onValueChange={(v) => v && onChange(+v)}
     >
       <SelectTrigger aria-label={label} title={options[index] || label} id={id}>
-        <SelectValue placeholder="暂无通道">{options[index]}</SelectValue>
+        <SelectValue placeholder={tr("暂无通道", "No channels")}>{options[index]}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {options.map((name, i) => (
@@ -73,7 +74,7 @@ export function Empty({
       {detail && <p>{detail}</p>}
       {retry && (
         <Button onClick={retry} variant="outline">
-          {action || "重试"}
+          {action || tr("重试", "Retry")}
         </Button>
       )}
       {children}

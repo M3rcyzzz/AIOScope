@@ -1,3 +1,4 @@
+import { tr, serverText } from "./i18n"
 import { useState } from "react"
 import { Database, Search } from "lucide-react"
 import { Panel, AntTag, Button, Grid, Input } from "./ui"
@@ -28,24 +29,47 @@ import {
 
 const receiptState = (r: Receipt | null) =>
   !r
-    ? "未提供"
+    ? tr("未提供", "Not provided")
     : r.issue === "feedback_identity"
-      ? "标识不符"
+      ? tr("标识不符", "ID mismatch")
       : r.issue
-        ? "维度不符"
+        ? tr("维度不符", "Size mismatch")
         : poor(r.context)
-          ? "质量异常"
+          ? tr("质量异常", "Poor data quality")
           : r.moves?.some((x) => x == null)
-            ? "含无效值"
+            ? tr("含无效值", "Invalid values")
             : actors[r.context.actor || "unknown"]
 
 const onlyAdvice = (t: Trace) =>
   !t.sent && !t.applied && (t.context.reason === "scope_shadow" || t.context.mode === "shadow")
 
 function modeName(ctx: CallContext) {
-  const incoming = ctx.mode === "shadow" ? "接入端影子" : modes[ctx.mode || "unknown"]
+  const incoming = ctx.mode === "shadow" ? tr("接入端影子", "Source shadow") : modes[ctx.mode || "unknown"]
   if (ctx.reason !== "scope_shadow") return incoming
-  return "本地影子 · " + (ctx.mode === "shadow" ? incoming : "接入端" + incoming)
+  return (
+    tr("本地影子 · ", "Local shadow · ") +
+    (ctx.mode === "shadow" ? incoming : tr("接入端", "Source ") + incoming)
+  )
+}
+
+const statusLabels: Record<string, string> = {
+  回执不匹配: "Feedback mismatch",
+  手动操作: "Manual control",
+  执行有差异: "Applied value differs",
+  服务已调整: "Adjusted by service",
+  质量异常: "Poor data quality",
+  仅建议: "Advice only",
+  无发送记录: "No send record",
+  未见执行回执: "No feedback",
+  含无效值: "Invalid values",
+  三者一致: "All three match",
+}
+const filterLabels: Record<string, string> = {
+  服务调整: "Service adjustment",
+  执行差异: "Applied value mismatch",
+  手动: "Manual",
+  缺测: "Missing readings",
+  缺回执: "Missing feedback",
 }
 
 function label(f: Frame) {
@@ -73,8 +97,10 @@ function TraceStatus({ f }: { f: Frame }) {
         : "warning"
   return (
     <>
-      <AntTag theme={theme}>{text}</AntTag>
-      {text !== "仅建议" && onlyAdvice(f.trace!) && <AntTag theme="default">仅建议</AntTag>}
+      <AntTag theme={theme}>{tr(text, statusLabels[text])}</AntTag>
+      {text !== "仅建议" && onlyAdvice(f.trace!) && (
+        <AntTag theme="default">{tr("仅建议", "Advice only")}</AntTag>
+      )}
     </>
   )
 }
@@ -94,29 +120,37 @@ export function Decision({ frames, f, jump, open }: Props) {
   if (!t)
     return (
       <Panel>
-        <h2>决策追踪</h2>
-        <span role="status">本拍无 Flight 记录 · 发送与回执未知</span>
+        <h2>{tr("决策追踪", "Decision trace")}</h2>
+        <span role="status">
+          {tr(
+            "本拍无 Flight 记录 · 发送与回执未知",
+            "No Flight record for this step · Send and feedback status unknown",
+          )}
+        </span>
       </Panel>
     )
   const ctx = t.context
   const shadow = onlyAdvice(t)
   const next = frames.find((g) => g.seq === f.seq + 1)
   const fields = [
-    ["请求 ID", ctx.request_id],
-    ["指令 ID", t.sent?.context.command_id],
-    ["接口配置 SHA-256", (t.launch?.mqtt || t.launch?.http)?.id],
-    ["原始步号", String(t.step)],
-    ["模式", modeName(ctx)],
-    ["输入质量", quality[ctx.quality || "unknown"]],
-    ["批内索引", t.lane + " · 共 " + t.batch + " 路"],
-    ["样本时间", ctx.sample_ns ? clock(+ctx.sample_ns / 1e9, true) : "未提供"],
-    ["调用时间", clock(+t.host_ns / 1e9, true)],
-    ["设备", t.device],
-    ["启动配置", t.launch && launchLabel(t.launch, t.context.phase)],
-    ["权重文件 SHA-256", t.launch?.sha256],
-    ["阶段", ctx.phase],
-    ["批号", ctx.batch_id],
-    ["原因", ctx.reason === "scope_shadow" ? undefined : ctx.reason],
+    [tr("请求 ID", "Request ID"), ctx.request_id],
+    [tr("指令 ID", "Command ID"), t.sent?.context.command_id],
+    [tr("接口配置 SHA-256", "Interface SHA-256"), (t.launch?.mqtt || t.launch?.http)?.id],
+    [tr("原始步号", "Original step"), String(t.step)],
+    [tr("模式", "Mode"), modeName(ctx)],
+    [tr("输入质量", "Input quality"), quality[ctx.quality || "unknown"]],
+    [tr("批内索引", "Batch index"), tr(`${t.lane} · 共 ${t.batch} 路`, `${t.lane} · Batch size ${t.batch}`)],
+    [
+      tr("样本时间", "Sample time"),
+      ctx.sample_ns ? clock(+ctx.sample_ns / 1e9, true) : tr("未提供", "Not provided"),
+    ],
+    [tr("调用时间", "Call time"), clock(+t.host_ns / 1e9, true)],
+    [tr("设备", "Device"), t.device],
+    [tr("启动配置", "Launch settings"), t.launch && launchLabel(t.launch, t.context.phase)],
+    [tr("权重文件 SHA-256", "Weights SHA-256"), t.launch?.sha256],
+    [tr("阶段", "Phase"), ctx.phase],
+    [tr("批号", "Batch ID"), ctx.batch_id],
+    [tr("原因", "Reason"), ctx.reason && ctx.reason !== "scope_shadow" ? serverText(ctx.reason) : undefined],
   ]
   const tests: Record<string, (f: Frame) => boolean> = {
     服务调整: adjusted,
@@ -160,9 +194,9 @@ export function Decision({ frames, f, jump, open }: Props) {
       <Panel>
         <div className="row between wrap">
           <div className="row wrap">
-            <h2>决策追踪</h2>
+            <h2>{tr("决策追踪", "Decision trace")}</h2>
             <small>
-              原始步 {t.step} · {modeName(ctx)}
+              {tr(`原始步 ${t.step}`, `Original step ${t.step}`)} · {modeName(ctx)}
             </small>
           </div>
           <form
@@ -173,16 +207,16 @@ export function Decision({ frames, f, jump, open }: Props) {
             }}
           >
             <div className="field">
-              <label htmlFor="request-query">查找请求</label>
+              <label htmlFor="request-query">{tr("查找请求", "Find request")}</label>
               <Input
                 id="request-query"
-                placeholder="请求 ID、批号、#拍号"
+                placeholder={tr("请求 ID、批号、#拍号", "Request ID, batch, #step")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
             <Button type="submit" variant="outline" disabled={!results.length} icon={<Search />}>
-              定位
+              {tr("定位", "Find")}
             </Button>
           </form>
         </div>
@@ -200,17 +234,22 @@ export function Decision({ frames, f, jump, open }: Props) {
                     if (first) jump(first)
                   }}
                 >
-                  {k || "全部"}
+                  {k ? tr(k, filterLabels[k]) : tr("全部", "All")}
                 </Button>
               ))}
           </div>
           <div className="row wrap">
-            <small aria-live="polite">匹配 {results.length} 拍</small>
+            <small aria-live="polite">
+              {tr(
+                `匹配 ${results.length} 拍`,
+                `${results.length} ${results.length === 1 ? "match" : "matches"}`,
+              )}
+            </small>
             <Button variant="outline" disabled={!results.length} onClick={() => pick(-1)}>
-              上一条
+              {tr("上一条", "Previous")}
             </Button>
             <Button variant="outline" disabled={!results.length} onClick={() => pick(1)}>
-              下一条
+              {tr("下一条", "Next")}
             </Button>
           </div>
         </div>
@@ -219,7 +258,11 @@ export function Decision({ frames, f, jump, open }: Props) {
         <Panel>
           <div className="row between wrap">
             <div role="status">
-              <h2>{filter === "缺回执" && !q ? "没有缺回执的指令" : "当前窗口没有匹配的记录"}</h2>
+              <h2>
+                {filter === "缺回执" && !q
+                  ? tr("没有缺回执的指令", "No commands missing feedback")
+                  : tr("当前窗口没有匹配的记录", "No matching records in this window")}
+              </h2>
             </div>
             <Button
               variant="outline"
@@ -228,7 +271,7 @@ export function Decision({ frames, f, jump, open }: Props) {
                 setSearch("")
               }}
             >
-              清除筛选
+              {tr("清除筛选", "Clear filters")}
             </Button>
           </div>
         </Panel>
@@ -242,20 +285,33 @@ export function Decision({ frames, f, jump, open }: Props) {
               </div>
               <div className="seg">
                 <Button variant="ghost" aria-pressed={!units} onClick={() => setUnits(false)}>
-                  归一化增量
+                  {tr("归一化增量", "Normalized move")}
                 </Button>
                 <Button variant="ghost" aria-pressed={units} onClick={() => setUnits(true)}>
-                  {t.launch?.mqtt || t.launch?.http ? "绝对设定值" : "换算位置（未限幅）"}
+                  {t.launch?.mqtt || t.launch?.http
+                    ? tr("绝对设定值", "Absolute setpoint")
+                    : tr("换算位置（未限幅）", "Unclamped position")}
                 </Button>
               </div>
             </div>
             <div className={shadow ? "stages observe-stages" : "stages"}>
-              {(shadow ? ["模型建议"] : ["模型建议", "服务发送", "执行回执"]).map((name, i) => {
+              {(shadow
+                ? [tr("模型建议", "Model proposal")]
+                : [
+                    tr("模型建议", "Model proposal"),
+                    tr("服务发送", "Sent by service"),
+                    tr("执行回执", "Applied"),
+                  ]
+              ).map((name, i) => {
                 const r = i === 1 ? t.sent : t.applied
                 return (
                   <article key={i}>
                     <div className="row">
-                      <b>{!i && units && (t.launch?.mqtt || t.launch?.http) ? "模型建议（限幅）" : name}</b>
+                      <b>
+                        {!i && units && (t.launch?.mqtt || t.launch?.http)
+                          ? tr("模型建议（限幅）", "Model proposal (limited)")
+                          : name}
+                      </b>
                     </div>
                     <small>{i ? stageTitle(r) : f.model + " · " + fmt(f.latency_ms, 2) + " ms"}</small>
                     {f.mv.map((m, j) => {
@@ -275,7 +331,7 @@ export function Decision({ frames, f, jump, open }: Props) {
                           key={m.id}
                           className="move-row"
                           onClick={() => open(m.id)}
-                          title={m.name + " · 查看变量"}
+                          title={m.name + tr(" · 查看变量", " · View variable")}
                         >
                           <span>{m.name}</span>
                           <b className={diff ? "warn" : ""}>
@@ -302,7 +358,13 @@ export function Decision({ frames, f, jump, open }: Props) {
             </div>
             {!shadow && (
               <Grid
-                headers={["操纵量", "当拍输入", "下一拍输入", "按回执换算", "下一拍与回执之差"]}
+                headers={[
+                  tr("操纵量", "MV"),
+                  tr("当拍输入", "Current input"),
+                  tr("下一拍输入", "Next input"),
+                  tr("按回执换算", "Reported position"),
+                  tr("下一拍与回执之差", "Next input − reported"),
+                ]}
                 rows={f.mv.map((m, j) => {
                   const obs = next && continuous(f, next) ? matching(next, m)?.value : null
                   const a = t.applied?.moves?.[j],
@@ -320,16 +382,23 @@ export function Decision({ frames, f, jump, open }: Props) {
           </Panel>
           <details className="workspace-fold">
             <summary>
-              模型规划过程{" "}
-              <small>{t.plans.length ? "共 " + t.plans.length + " 组规划值" : "无中间记录"}</small>
+              {tr("模型规划过程", "Model planning")}{" "}
+              <small>
+                {t.plans.length
+                  ? tr(
+                      `共 ${t.plans.length} 组规划值`,
+                      `${t.plans.length} ${t.plans.length === 1 ? "plan" : "plans"}`,
+                    )
+                  : tr("无中间记录", "No intermediate records")}
+              </small>
             </summary>
             <Grid
               headers={[
-                "操纵量",
-                ...t.plans.map((_, j) => (j ? "第 " + j + " 轮" : "初始值")),
-                "最终 μ",
-                "方向",
-                "返回动作",
+                tr("操纵量", "MV"),
+                ...t.plans.map((_, j) => (j ? tr(`第 ${j} 轮`, `Round ${j}`) : tr("初始值", "Initial"))),
+                tr("最终 μ", "Final μ"),
+                tr("方向", "Direction"),
+                tr("返回动作", "Returned move"),
               ]}
               rows={f.mv.map((m, j) => [
                 m.name,
@@ -341,7 +410,7 @@ export function Decision({ frames, f, jump, open }: Props) {
             />
           </details>
           <details className="workspace-fold">
-            <summary>请求信息</summary>
+            <summary>{tr("请求信息", "Request details")}</summary>
             <dl className="details-list">
               {fields
                 .filter(([, v]) => v)
@@ -366,40 +435,52 @@ export function Recorder({ info, run }: { info: State; run?: Run }) {
   const r = info.receiver
   const fields = r
     ? [
-        ["采集器", !r.live ? "心跳中断" : r.blocked ? "暂停写入" : "正在运行"],
-        ["最近心跳", elapsed(r.age_s) + " 前"],
-        ["已连接进程", r.clients],
-        ["库内事件", r.head],
-        ["存储占用", bytes(r.used) + " / " + bytes(r.limit)],
-        ["可用空间", bytes(r.free) + " · 预留 " + bytes(r.reserve)],
-        ["重复事件", r.duplicates],
-        ["拒绝连接", r.denied],
-        ["拒收事件", r.rejected],
+        [
+          tr("采集器", "Recorder"),
+          !r.live
+            ? tr("心跳中断", "Heartbeat lost")
+            : r.blocked
+              ? tr("暂停写入", "Writes paused")
+              : tr("正在运行", "Running"),
+        ],
+        [tr("最近心跳", "Last heartbeat"), elapsed(r.age_s) + tr(" 前", " ago")],
+        [tr("已连接进程", "Connected processes"), r.clients],
+        [tr("库内事件", "Stored events"), r.head],
+        [tr("存储占用", "Storage used"), bytes(r.used) + " / " + bytes(r.limit)],
+        [tr("可用空间", "Free space"), bytes(r.free) + tr(" · 预留 ", " · Reserved ") + bytes(r.reserve)],
+        [tr("重复事件", "Duplicate events"), r.duplicates],
+        [tr("拒绝连接", "Denied connections"), r.denied],
+        [tr("拒收事件", "Rejected events"), r.rejected],
       ]
     : []
   if (run?.calls != null)
     fields.push(
-      ["会话调用", run.calls],
-      ["推理异常", run.errors ?? 0],
-      ["发送记录", run.sent ?? 0],
-      ["执行回执", run.applied ?? 0],
-      ["发送端报告丢弃", run.dropped ?? 0],
+      [tr("会话调用", "Session calls"), run.calls],
+      [tr("推理异常", "Inference errors"), run.errors ?? 0],
+      [tr("发送记录", "Send records"), run.sent ?? 0],
+      [tr("执行回执", "Applied"), run.applied ?? 0],
+      [tr("发送端报告丢弃", "Sender-reported drops"), run.dropped ?? 0],
     )
   return (
     <Panel className="recorder">
       <div className="row">
         <Database size={20} />
-        <h2>采集记录</h2>
+        <h2>{tr("采集记录", "Recording")}</h2>
       </div>
       {r && (
         <Progress
-          aria-label="日志占用"
+          aria-label={tr("日志占用", "Log storage used")}
           value={Math.min(100, (100 * r.used) / Math.max(1, r.limit))}
           className="bg-muted"
         />
       )}
       {r && (r.used >= r.limit * 0.9 || r.free <= r.reserve) && (
-        <p className="warn">存储空间不足，请检查容量并在推理机上归档。</p>
+        <p className="warn">
+          {tr(
+            "存储空间不足，请检查容量并在推理机上归档。",
+            "Low disk space. Check capacity and archive logs on the inference host.",
+          )}
+        </p>
       )}
       <dl className="details-list">
         {fields.map(([k, v]) => (
@@ -411,11 +492,12 @@ export function Recorder({ info, run }: { info: State; run?: Run }) {
       </dl>
       {run?.lastError && (
         <p className="bad">
-          最近调用 step {run.lastStep} 失败 · {run.lastError}
+          {tr(`最近调用 step ${run.lastStep} 失败`, `Last call failed at step ${run.lastStep}`)} ·{" "}
+          {serverText(run.lastError)}
         </p>
       )}
-      {info.warning && <p className="warn">{info.warning}</p>}
-      {run?.warning && <p className="warn">{run.warning}</p>}
+      {info.warning && <p className="warn">{serverText(info.warning)}</p>}
+      {run?.warning && <p className="warn">{serverText(run.warning)}</p>}
     </Panel>
   )
 }

@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 // The portable Flight report keeps the original step IDs and nanosecond
 // strings. It never opens the live feed or derives a response from a later call.
 import { isHistorical, actors, modes, quality, downloadBlob, type LaunchInfo } from "./data"
@@ -62,6 +63,36 @@ export type Recording = {
   }
 }
 export type Incident = { type: string; channels: number[]; start: number; end: number }
+// The original flag names are part of the offline report format.
+const incidentLabels: Record<string, string> = {
+  推理异常: "Inference error",
+  回执质量异常: "Poor feedback quality",
+  手动操作: "Manual control",
+  非自动回执: "Non-automatic feedback",
+  反馈维度不符: "Feedback size mismatch",
+  回执标识不符: "Feedback ID mismatch",
+  "PID 操作": "PID control",
+  其他控制来源: "Other control source",
+  非有限值: "Non-finite value",
+  质量异常: "Poor data quality",
+  服务回退: "Service fallback",
+  影子模式: "Shadow mode",
+  测量缺失: "Missing reading",
+  测量未更新: "Stale reading",
+  区域越界: "Outside range",
+  服务调整: "Service adjustment",
+  执行差异: "Applied value mismatch",
+  动作饱和: "Move saturated",
+  推理超周期: "Inference overrun",
+  设定变更: "Setpoint change",
+  记录缺口: "Recording gap",
+  时间异常: "Time anomaly",
+  工况切换: "Operating state change",
+  位置历史不连续: "Position history gap",
+  回执与位移不符: "Feedback differs from observed move",
+}
+export const incidentLabel = (type: string) =>
+  tr(type, Object.hasOwn(incidentLabels, type) ? incidentLabels[type] : type)
 export const isCV = (type: string) => ["测量缺失", "区域越界", "测量未更新", "设定变更"].includes(type)
 export function severity(type: string) {
   if (["推理异常", "记录缺口", "非有限值", "回执标识不符", "反馈维度不符", "区域越界"].includes(type))
@@ -95,7 +126,7 @@ export function channels({ rows, spec }: Recording) {
     const labels = mask.map((_, i) => names[i] || label + " " + (i + 1))
     return {
       labels,
-      unit: (i: number) => (spec.units === "normalized" ? "无量纲" : units[i] || ""),
+      unit: (i: number) => (spec.units === "normalized" ? tr("无量纲", "Unitless") : units[i] || ""),
     }
   }
   return {
@@ -128,7 +159,7 @@ export function sampleTime(r: Step) {
   const date = new Date(Number(r.when) / 1e6)
   return Number.isFinite(date.getTime())
     ? date.toISOString().replace("T", " ").replace("Z", " UTC")
-    : "时间未知"
+    : tr("时间未知", "Unknown time")
 }
 
 export function csv(rows: Step[], episode: string, cv: number, mv: number) {

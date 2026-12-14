@@ -1,3 +1,4 @@
+import { tr, locale } from "./i18n"
 export type CV = {
   id: string
   name: string
@@ -53,15 +54,25 @@ export const isHistorical = (phase?: string) => phase === "scope.mqtt.replay" ||
 export const launchLabel = (l: LaunchInfo, phase?: string, omitUnit = false) =>
   [
     l.http
-      ? (isHistorical(phase) ? "HTTP 历史回放" : l.http.environment === "bench" ? "HTTP 联调" : "HTTP") +
-        (omitUnit ? "" : " · " + l.http.unit)
+      ? (isHistorical(phase)
+          ? tr("HTTP 历史回放", "HTTP replay")
+          : l.http.environment === "bench"
+            ? tr("HTTP 联调", "HTTP bench")
+            : "HTTP") + (omitUnit ? "" : " · " + l.http.unit)
       : l.mqtt
-        ? (isHistorical(phase) ? "MQTT 历史回放" : l.mqtt.environment === "bench" ? "MQTT 联调" : "MQTT") +
-          (omitUnit ? "" : " · " + l.mqtt.unit)
+        ? (isHistorical(phase)
+            ? tr("MQTT 历史回放", "MQTT replay")
+            : l.mqtt.environment === "bench"
+              ? tr("MQTT 联调", "MQTT bench")
+              : "MQTT") + (omitUnit ? "" : " · " + l.mqtt.unit)
         : l.mode === "simulation"
-          ? "反应器仿真 · " + l.speed + " 倍"
-          : "本机推理服务",
-    l.example ? "未训练示例" : l.weights === "policy_ema" ? "EMA 权重" : "主权重",
+          ? tr(`反应器仿真 · ${l.speed} 倍`, `Reactor simulation · ${l.speed}×`)
+          : tr("本机推理服务", "Local inference service"),
+    l.example
+      ? tr("未训练示例", "Untrained example")
+      : l.weights === "policy_ema"
+        ? tr("EMA 权重", "EMA weights")
+        : tr("主权重", "Main weights"),
   ].join(" · ")
 export type Trace = {
   step: number
@@ -78,21 +89,50 @@ export type Trace = {
   sign: (number | null)[]
 }
 export const modes = {
-  auto: "自动",
-  manual: "手动",
-  shadow: "影子模式",
-  fallback: "回退",
-  unknown: "模式未知",
+  get auto() {
+    return tr("自动", "Auto")
+  },
+  get manual() {
+    return tr("手动", "Manual")
+  },
+  get shadow() {
+    return tr("影子模式", "Shadow mode")
+  },
+  get fallback() {
+    return tr("回退", "Fallback")
+  },
+  get unknown() {
+    return tr("模式未知", "Unknown mode")
+  },
 }
 export const actors = {
   m2: "M2",
   m3: "M3",
-  operator: "操作员",
+  get operator() {
+    return tr("操作员", "Operator")
+  },
   pid: "PID",
-  other: "其他",
-  unknown: "来源未知",
+  get other() {
+    return tr("其他", "Other")
+  },
+  get unknown() {
+    return tr("来源未知", "Unknown source")
+  },
 }
-export const quality = { good: "正常", bad: "异常", stale: "陈旧", unknown: "未标注" }
+export const quality = {
+  get good() {
+    return tr("正常", "Good")
+  },
+  get bad() {
+    return tr("异常", "Bad")
+  },
+  get stale() {
+    return tr("陈旧", "Stale")
+  },
+  get unknown() {
+    return tr("未标注", "Unspecified")
+  },
+}
 export const changed = (a?: number | null, b?: number | null) =>
   a != null && b != null && Math.abs(a - b) > 1e-5
 export const poor = (c?: CallContext) => c?.quality === "bad" || c?.quality === "stale"
@@ -168,7 +208,17 @@ export type State = {
   }
 }
 export type Note = { seq: number; text: string }
-export const roles = { track: "跟踪", zone: "区间", dv: "扰动" }
+export const roles = {
+  get track() {
+    return tr("跟踪", "Tracking")
+  },
+  get zone() {
+    return tr("区间", "Range")
+  },
+  get dv() {
+    return tr("扰动", "Disturbance")
+  },
+}
 export const fmt = (v: number | null | undefined, d = 2) => {
   if (v == null || !Number.isFinite(v)) return "—"
   if (Math.abs(v) >= 1e6 || (v && Math.abs(v) < 0.5 * 10 ** -d)) return v.toExponential(1)
@@ -215,6 +265,30 @@ export const continuous = (a: Frame | undefined, b: Frame) =>
   b.ts - a.ts <= Math.max(2 * a.period, 2 * b.period)
 export const staleAt = (run: Run) => Math.max(3 * run.period, 3)
 
+// Keep event keys stable for filters, bookmarks and timeline markers.
+const eventLabels: Record<string, string> = {
+  全部: "All",
+  异常: "Issues",
+  目标: "Setpoint",
+  限幅: "Limited",
+  标记: "Bookmark",
+  缺帧: "Gap",
+  间隔: "Timing",
+  模式: "Mode",
+  调整: "Adjusted",
+  差异: "Mismatch",
+  手动: "Manual",
+  回执: "Feedback",
+  质量: "Quality",
+  耗时: "Latency",
+  缺测: "Missing",
+  恢复: "Restored",
+  陈旧: "Stale",
+  越界: "Outside",
+  无效: "Invalid",
+}
+export const eventLabel = (kind: string) => tr(kind, eventLabels[kind] ?? kind)
+
 export type Entry = {
   seq: number
   ts: number
@@ -233,11 +307,21 @@ export function events(frames: Frame[], notes: Note[]) {
       list.push({ seq: f.seq, ts: f.ts, text, kind, id, level })
     }
     if (p && !adjacent(p, f))
-      emit("缺帧", "缺少 " + (f.seq - p.seq - 1) + " 拍，前一条为 #" + p.seq, undefined, "bad")
+      emit(
+        "缺帧",
+        tr(
+          `缺少 ${f.seq - p.seq - 1} 拍，前一条为 #${p.seq}`,
+          `${f.seq - p.seq - 1} missing ${f.seq === p.seq + 2 ? "step" : "steps"} · Previous #${p.seq}`,
+        ),
+        undefined,
+        "bad",
+      )
     else if (p && !prev)
       emit(
         "间隔",
-        f.ts <= p.ts ? "时间未递增" : "时钟来源改变或间隔 " + elapsed(f.ts - p.ts),
+        f.ts <= p.ts
+          ? tr("时间未递增", "Time did not advance")
+          : tr("时钟来源改变或间隔 ", "Time source changed or gap of ") + elapsed(f.ts - p.ts),
         undefined,
         "warn",
       )
@@ -248,28 +332,66 @@ export function events(frames: Frame[], notes: Note[]) {
         prev?.trace &&
         (t.context.reason === "scope_shadow") !== (prev.trace.context.reason === "scope_shadow")
       )
-        emit("模式", rid + " · 本地影子模式已" + (t.context.reason === "scope_shadow" ? "开启" : "关闭"))
-      if (adjusted(f)) emit("调整", rid + " · 服务发送值与模型建议不同", undefined, "warn")
-      if (divergent(f)) emit("差异", rid + " · 执行回执与服务发送值不同", undefined, "warn")
+        emit(
+          "模式",
+          rid +
+            " · " +
+            (t.context.reason === "scope_shadow"
+              ? tr("本地影子模式已开启", "Local shadow mode on")
+              : tr("本地影子模式已关闭", "Local shadow mode off")),
+        )
+      if (adjusted(f))
+        emit(
+          "调整",
+          rid + tr(" · 服务发送值与模型建议不同", " · Sent value differs from the model proposal"),
+          undefined,
+          "warn",
+        )
+      if (divergent(f))
+        emit(
+          "差异",
+          rid + tr(" · 执行回执与服务发送值不同", " · Applied value differs from the sent value"),
+          undefined,
+          "warn",
+        )
       if (manual(t) && (!prev?.trace || !manual(prev.trace)))
-        emit("手动", rid + " · 服务标注手动模式或操作员介入", undefined, "warn")
+        emit(
+          "手动",
+          rid + tr(" · 服务标注手动模式或操作员介入", " · Manual mode or operator intervention reported"),
+          undefined,
+          "warn",
+        )
       if (prev?.trace && !manual(t) && (manual(prev.trace) || prev.trace.context.mode !== t.context.mode))
         emit(
           "模式",
-          rid + " · 接入端" + modes[t.context.mode || "unknown"],
+          rid + tr(" · 接入端", " · Source mode · ") + modes[t.context.mode || "unknown"],
           undefined,
           t.context.mode === "fallback" ? "warn" : "normal",
         )
-      else if (!prev?.trace && t.context.mode === "fallback") emit("模式", rid + " · 回退", undefined, "warn")
+      else if (!prev?.trace && t.context.mode === "fallback")
+        emit("模式", rid + tr(" · 回退", " · Fallback"), undefined, "warn")
       if (t.sent?.issue || t.applied?.issue)
-        emit("回执", rid + " · 回执与本次请求不匹配，已排除", undefined, "bad")
+        emit(
+          "回执",
+          rid + tr(" · 回执与本次请求不匹配，已排除", " · Unmatched feedback excluded"),
+          undefined,
+          "bad",
+        )
       if ([t.context, t.sent?.context, t.applied?.context].some(poor))
-        emit("质量", rid + " · 服务标注数据异常或陈旧", undefined, "warn")
+        emit(
+          "质量",
+          rid + tr(" · 服务标注数据异常或陈旧", " · Bad or stale data reported"),
+          undefined,
+          "warn",
+        )
     }
     if (f.latency_ms > f.period * 1000 && !(prev && prev.latency_ms > prev.period * 1000))
       emit(
         "耗时",
-        "调用耗时 " + fmt(f.latency_ms, 1) + " ms，超过发送周期 " + elapsed(f.period),
+        tr("调用耗时 ", "Call took ") +
+          fmt(f.latency_ms, 1) +
+          tr(" ms，超过发送周期 ", " ms, exceeding the send interval of ") +
+          elapsed(f.period),
         undefined,
         "warn",
       )
@@ -280,14 +402,25 @@ export function events(frames: Frame[], notes: Note[]) {
       )
       if (last && c.role === "track" && c.target !== last.target)
         emit("目标", c.name + "  " + fmt(last.target) + " → " + fmt(c.target) + " " + c.unit, c.id)
-      if (c.value == null && last?.value !== null) emit("缺测", c.name + " 无读数", c.id, "bad")
-      if (last?.value === null && c.value != null) emit("恢复", c.name + " 恢复测量", c.id)
+      if (c.value == null && last?.value !== null)
+        emit("缺测", c.name + tr(" 无读数", " · No reading"), c.id, "bad")
+      if (last?.value === null && c.value != null)
+        emit("恢复", c.name + tr(" 恢复测量", " · Readings resumed"), c.id)
       if (c.value != null && c.age > f.dt && (!last || last.age <= prev!.dt))
-        emit("陈旧", c.name + " 数据已滞后 " + elapsed(c.age), c.id, "warn")
+        emit("陈旧", c.name + tr(" 数据已滞后 ", " · Data lag ") + elapsed(c.age), c.id, "warn")
       if (outside(c) && (!last || !outside(last)))
         emit(
           "越界",
-          c.name + " 为 " + fmt(c.value) + " " + c.unit + "，超出 [" + fmt(c.lo) + ", " + fmt(c.hi) + "]",
+          c.name +
+            tr(" 为 ", " · ") +
+            fmt(c.value) +
+            " " +
+            c.unit +
+            tr("，超出 [", ", outside [") +
+            fmt(c.lo) +
+            ", " +
+            fmt(c.hi) +
+            "]",
           c.id,
           "bad",
         )
@@ -295,8 +428,10 @@ export function events(frames: Frame[], notes: Note[]) {
     for (const m of f.mv) {
       const last = prev?.mv.find((x) => x.id === m.id && x.unit === m.unit && x.name === m.name)
       const k = candidate(m)
-      if (!k.valid && (!last || candidate(last).valid)) emit("无效", m.name + " 动作或限值无效", m.id, "bad")
-      if (outside(m) && (!last || !outside(last))) emit("越界", m.name + " 输入已超出上下限", m.id, "bad")
+      if (!k.valid && (!last || candidate(last).valid))
+        emit("无效", m.name + tr(" 动作或限值无效", " · Invalid move or limits"), m.id, "bad")
+      if (outside(m) && (!last || !outside(last)))
+        emit("越界", m.name + tr(" 输入已超出上下限", " · Input outside limits"), m.id, "bad")
       if (k.limited && (!last || !candidate(last).limited || Math.sign(last.move) !== Math.sign(m.move)))
         emit("限幅", m.name + "  " + fmt(k.raw, 3) + " → " + fmt(k.value, 3) + " " + m.unit, m.id, "warn")
     }
@@ -332,12 +467,12 @@ async function portableClip(data: string) {
   block.type = "application/json"
   block.textContent = data.replaceAll("<", "\\u003c")
   return [
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
+    `<!doctype html><html lang="${locale()}"><head><meta charset="utf-8">`,
     '<meta name="color-scheme" content="only light">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     assets,
-    '<title>AIO Scope · 片段回放</title></head><body><div id="root"></div>',
-    "<noscript>请使用启用 JavaScript 的浏览器打开本地回放。</noscript>",
+    `<title>AIO Scope · ${tr("片段回放", "Clip replay")}</title></head><body><div id="root"></div>`,
+    `<noscript>${tr("请使用启用 JavaScript 的浏览器打开本地回放。", "Enable JavaScript to open the local replay.")}</noscript>`,
     block.outerHTML,
     "</body></html>",
   ].join("\n")

@@ -1,3 +1,4 @@
+import { tr, locale, serverText } from "./i18n"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ControlBanner, Journal, SessionDownload } from "./Mqtt"
 import {
@@ -8,10 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  CircleHelp,
   Download,
-  FileKey,
-  LockKeyhole,
   Pause,
   Play,
   Radio,
@@ -21,7 +19,6 @@ import {
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarMenu,
   SidebarMenuItem,
   SidebarMenuButton,
@@ -57,7 +54,13 @@ import { AntTag, Button, Tool, Modal, Input, Empty } from "./ui"
 import { Slider } from "@tier0/ui/slider"
 import { MobileBar, ShellProvider, WorkspaceHeader } from "./shell"
 
-const pages = ["推理监控", "决策追踪", "现场运行", "模型接口"] as const
+const pages = () =>
+  [
+    tr("推理监控", "Inference monitor"),
+    tr("决策追踪", "Decision trace"),
+    tr("现场运行", "Operations"),
+    tr("模型接口", "Model interface"),
+  ] as const
 const MONITOR = 0,
   TRACE = 1,
   LAUNCH = 2,
@@ -70,7 +73,6 @@ function SidebarNav({
   page,
   navigate,
   switchRun,
-  help,
   offline,
 }: {
   info?: State
@@ -78,12 +80,13 @@ function SidebarNav({
   page: number
   navigate: (n: number) => void
   switchRun: (id: string) => void
-  help: () => void
   offline: boolean
 }) {
   const { setOpenMobile, state, isMobile } = useSidebar()
   const collapsed = state === "collapsed" && !isMobile
-  const launcherTitle = info?.launcher?.monitor ? "现场监控" : "现场运行"
+  const launcherTitle = info?.launcher?.monitor
+    ? tr("现场监控", "Live monitor")
+    : tr("现场运行", "Operations")
   function done(fn: () => void) {
     setOpenMobile(false)
     fn()
@@ -103,30 +106,32 @@ function SidebarNav({
               >
                 <Box />
                 <span>{launcherTitle}</span>
-                {info.launcher.job.phase === "running" && <i className="dot" title="服务运行中" />}
+                {info.launcher.job.phase === "running" && (
+                  <i className="dot" title={tr("服务运行中", "Service running")} />
+                )}
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}
           {info?.launcher && !info.launcher.monitor && (
             <SidebarMenuItem>
               <SidebarMenuButton
-                tooltip="模型接口"
-                aria-label="模型接口"
+                tooltip={tr("模型接口", "Model interface")}
+                aria-label={tr("模型接口", "Model interface")}
                 isActive={page === INTERFACE}
                 onClick={() => done(() => navigate(INTERFACE))}
               >
                 <Cable />
-                <span>模型接口</span>
+                <span>{tr("模型接口", "Model interface")}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}
           {(info?.launcher?.monitor ? [] : [MONITOR, TRACE]).map((i) => {
-            const label = pages[i]
+            const label = pages()[i]
             const Icon = icons[i]
             return (
-              <SidebarMenuItem key={label}>
+              <SidebarMenuItem key={i}>
                 <SidebarMenuButton
-                  tooltip={current ? label : "等待首拍推理记录"}
+                  tooltip={current ? label : tr("等待首拍推理记录", "Waiting for the first inference frame")}
                   aria-label={label}
                   isActive={page === i}
                   disabled={!current}
@@ -141,7 +146,7 @@ function SidebarNav({
         </SidebarMenu>
         {!info?.launcher && !!info?.runs.length && (
           <>
-            {!collapsed && <div className="group-title">推理实例</div>}
+            {!collapsed && <div className="group-title">{tr("推理实例", "Sessions")}</div>}
             <SidebarMenu className="runs">
               {info?.runs.map((r) => (
                 <SidebarMenuItem key={r.run}>
@@ -165,8 +170,8 @@ function SidebarNav({
                     <span>
                       <b>{r.instance}</b>
                       <small>
-                        {r.model} · {info.demo ? "仿真回放" : r.run.slice(0, 8)}
-                        {r.ended ? " · 已结束" : ""}
+                        {r.model} · {info.demo ? tr("仿真回放", "Simulation replay") : r.run.slice(0, 8)}
+                        {r.ended ? tr(" · 已结束", " · Ended") : ""}
                       </small>
                     </span>
                   </SidebarMenuButton>
@@ -176,139 +181,20 @@ function SidebarNav({
           </>
         )}
       </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton tooltip="接入与快捷键" aria-label="接入与快捷键" onClick={() => done(help)}>
-              <CircleHelp />
-              <span>接入与快捷键</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
     </Sidebar>
   )
 }
 
-function Help({ close, launch, monitor }: { close: () => void; launch: boolean; monitor?: boolean }) {
-  if (monitor)
-    return (
-      <Modal title="只读监控" close={close} description="当前令牌仅供查看现场运行状态和实时趋势。">
-        <div className="copy">
-          <p>
-            切换 CV、MV 通道可追踪本次会话最近 240 拍的工程量。两幅曲线共用时间光标，可用方向键逐拍查看，Esc
-            回到最新一拍。
-          </p>
-          <p>
-            测点无效或采样中断时曲线断开。执行端回执表示它已接受的设定值，下一拍实测值在 MV 列中单独显示。
-          </p>
-          <p>启动、暂停、下发与导出由操作员负责。关闭页面不会改变服务状态。</p>
-        </div>
-      </Modal>
-    )
-  return (
-    <Modal
-      title="接入与快捷键"
-      close={close}
-      description={
-        launch ? "模型启动器只管理自己创建的推理进程。" : "AIO Scope 只接收推理进程主动发出的记录。"
-      }
-    >
-      <div className="copy">
-        {launch && (
-          <p>
-            在模型接口选择协议、填写点表后可先单独采集，不运行模型。要启动推理，选择可信的 M2 / M3
-            权重并预热。初始仅观察，核对装置、许可和限值后再启用下发。关闭页面不会停止推理或暂停下发。
-          </p>
-        )}
-        <p>
-          在推理监控看趋势、查变量。在决策追踪按请求 ID 查找，展开事件可跳到对应的一拍。拍号等于原始 step
-          加一。执行回执取自推理服务，缺少时保留空白。
-        </p>
-        <p>AIO1 等控制器可使用 watch 模式及 Publisher 发布公开观测。与 Flight 选用一种接入方式即可。</p>
-        <p>
-          绿色竖线表示限幅建议，短竖线表示本拍输入。连线高亮的是配置配对，不代表因果关系。模型内的柱图显示最近
-          24 拍绝对值最大的归一化动作，保留正负方向。缺测和断流处曲线断开。
-        </p>
-        <p>
-          空格定格或播放，方向键逐拍查看，M 键添加标记。点击曲线定位，点击变量查看明细。定格只影响当前浏览器。
-        </p>
-      </div>
-    </Modal>
-  )
-}
-
-function Gate({ feed, help }: { feed: Feed; help: () => void }) {
-  const [key, set] = useState("")
-  const input = useRef<HTMLInputElement>(null)
-  const [invalid, warn] = useState(false)
+function EmptyFeed({ feed }: { feed: Feed }) {
   const run = feed.info?.runs.find((r) => r.run === feed.selected)
-  if (feed.locked)
+  if (feed.error)
     return (
-      <form
-        className="empty gate"
-        onSubmit={(e) => {
-          e.preventDefault()
-          feed.unlock(key.trim())
-          set("")
-        }}
-      >
-        <LockKeyhole />
-        <h2>连接 AIO Scope</h2>
-        <div className="field">
-          <label htmlFor="access-token">访问令牌</label>
-          <Input
-            id="access-token"
-            aria-invalid={!!feed.error || invalid}
-            aria-describedby={feed.error || invalid ? "token-error" : undefined}
-            required
-            value={key}
-            type="password"
-            autoComplete="off"
-            aria-label="访问令牌"
-            onChange={(e) => {
-              warn(false)
-              set(e.target.value)
-            }}
-          />
-          {(feed.error || invalid) && (
-            <span id="token-error" role="alert" className="bad">
-              {invalid
-                ? "无法读取令牌，请选择 Scope 生成的 token 文件。"
-                : feed.error + " 请核对令牌后重试。"}
-            </span>
-          )}
-        </div>
-        <input
-          type="file"
-          hidden
-          aria-label="访问令牌文件"
-          ref={input}
-          onChange={async (e) => {
-            const file = e.target.files?.[0]
-            e.target.value = ""
-            if (!file) return
-            const text = file.size <= 260 ? (await file.text().catch(() => "")).trim() : ""
-            if (!/^[\w.~+/=-]{32,256}$/.test(text)) {
-              warn(true)
-              return
-            }
-            warn(false)
-            set("")
-            feed.unlock(text)
-          }}
-        />
-        <div className="row end wrap">
-          <Button variant="outline" type="button" icon={<FileKey />} onClick={() => input.current?.click()}>
-            从文件连接
-          </Button>
-          <Button variant="primary" type="submit">
-            连接
-          </Button>
-        </div>
-      </form>
+      <Empty
+        title={tr("无法读取推理记录", "Cannot read inference data")}
+        detail={feed.error}
+        retry={feed.reconnect}
+      />
     )
-  if (feed.error) return <Empty title="无法读取推理记录" detail={feed.error} retry={feed.reconnect} />
   if (!feed.info || feed.switching)
     return (
       <div className="workspace stack">
@@ -320,14 +206,22 @@ function Gate({ feed, help }: { feed: Feed; help: () => void }) {
   return (
     <div className="empty">
       <Radio />
-      <h2>{run ? "本次会话暂无可展示的决策" : feed.info.warning ? "暂时无法读取记录" : "等待首个推理包"}</h2>
+      <h2>
+        {run
+          ? tr("本次会话暂无可展示的决策", "No decisions in this session yet")
+          : feed.info.warning
+            ? tr("暂时无法读取记录", "Records unavailable")
+            : tr("等待首个推理包", "Waiting for the first inference frame")}
+      </h2>
       {feed.info.flight && <Recorder info={feed.info} run={run} />}
       {!!feed.info.rejected && (
-        <span className="warn">服务已拒收 {feed.info.rejected} 包，请检查数据格式。</span>
+        <span className="warn">
+          {tr(
+            "服务已拒收 " + feed.info.rejected + " 包，请检查数据格式。",
+            "Rejected packets: " + feed.info.rejected + ". Check the data format.",
+          )}
+        </span>
       )}
-      <Button variant="primary" onClick={help}>
-        查看接入方式
-      </Button>
     </div>
   )
 }
@@ -370,7 +264,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
   const [format, file] = useState<Format | "zip">("json")
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
-  const list = useMemo(() => events(frames, notes), [frames, notes])
+  const list = useMemo(() => events(frames, notes), [frames, notes, locale()])
   const history = frames.slice(Math.max(0, idx - 59), idx + 1)
   const [pins, setPins] = useState<string[]>([])
   function togglePin(id: string) {
@@ -462,12 +356,22 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
   }
   const notice =
     feed.error ||
-    info.warning ||
-    run?.warning ||
+    serverText(info.warning || "") ||
+    serverText(run?.warning || "") ||
     (run?.lastError
-      ? "最近一次推理失败 · step " + run.lastStep + " · " + run.lastError + "。显示最后一条有效记录。"
+      ? tr("最近一次推理失败 · step ", "Inference failed at step ") +
+        run.lastStep +
+        " · " +
+        serverText(run.lastError) +
+        tr("。显示最后一条有效记录。", ". Showing the last valid frame.")
       : "") ||
-    (late ? "已 " + elapsed(run!.age) + " 未收到新数据，最后一拍为 #" + latest.seq + "。" : "")
+    (late
+      ? tr("已 ", "No data for ") +
+        elapsed(run!.age) +
+        tr(" 未收到新数据，最后一拍为 #", ". Last frame #") +
+        latest.seq +
+        tr("。", ".")
+      : "")
   const issues = [...f.cv, ...f.mv].filter(
     (c) => outside(c) || c.value == null || ("age" in c ? c.age > f.dt : !candidate(c).valid),
   )
@@ -478,44 +382,44 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
   const summary = event
     ? event.text
     : targets
-      ? targets + " 路目标变化"
+      ? targets + tr(" 路目标变化", " setpoint changes")
       : clipped.length
-        ? clipped.length + " 路建议受限"
+        ? clipped.length + tr(" 路建议受限", " limited outputs")
         : changes[0]?.text || ""
   const status = feed.error
-    ? "连接中断"
+    ? tr("连接中断", "Disconnected")
     : info.replay
       ? info.source === "simulation" ||
         f.trace?.launch?.http?.environment === "bench" ||
         f.trace?.launch?.mqtt?.environment === "bench" ||
         f.trace?.launch?.mode === "simulation" ||
         f.trace?.context.phase === "scope.hflash"
-        ? "仿真文件回放"
+        ? tr("仿真文件回放", "Simulation file")
         : info.source === "replay" || isHistorical(f.trace?.context.phase)
-          ? "历史数据回放"
-          : "文件回放"
+          ? tr("历史数据回放", "Historical replay")
+          : tr("文件回放", "File replay")
       : demo
-        ? "仿真回放"
+        ? tr("仿真回放", "Simulation replay")
         : run?.ended
-          ? "会话已结束"
+          ? tr("会话已结束", "Session ended")
           : notice && !late
-            ? "采集异常"
+            ? tr("采集异常", "Capture error")
             : late
-              ? "数据中断"
+              ? tr("数据中断", "Data interrupted")
               : frozen
-                ? "历史回看"
-                : "实时接收"
+                ? tr("历史回看", "History")
+                : tr("实时接收", "Live")
   const clip = span === "now" ? [f] : frames
   const clipNotes = notes.filter((n) => n.seq >= clip[0].seq && n.seq <= clip[clip.length - 1].seq)
   const canPack = info.flight && f.trace?.batch === 1 && run?.batch === 1 && !feed.error
   const tooLarge = clip.at(-1)!.seq - clip[0].seq >= 240
   const control = !frozen
-    ? "定格画面"
+    ? tr("定格画面", "Freeze")
     : playing
-      ? "暂停回放"
+      ? tr("暂停回放", "Pause")
       : idx === frames.length - 1
-        ? "从头播放"
-        : "播放回放"
+        ? tr("从头播放", "Restart")
+        : tr("播放回放", "Play")
   const marks = new Map<number, string>()
   for (const e of list) if (e.kind !== "恢复" && marks.get(e.seq) !== "标记") marks.set(e.seq, e.kind)
   return (
@@ -544,18 +448,22 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                 {f.version ? " / " + f.version.slice(0, f.trace ? 10 : 18) : ""}
               </span>
               <i />
-              <span>周期 {elapsed(f.dt)}</span>
+              <span>
+                {tr("周期", "Period")} {elapsed(f.dt)}
+              </span>
               <i />
-              <span>{f.units === "normalized" ? "无量纲" : "工程值"}</span>
+              <span>
+                {f.units === "normalized" ? tr("无量纲", "Normalized") : tr("工程值", "Engineering units")}
+              </span>
               {f.trace && (
                 <>
                   <i />
                   <span>
                     {info.demo
-                      ? "M3 随机初始化 · 仿真"
+                      ? tr("M3 随机初始化 · 仿真", "M3 random weights · Simulation")
                       : f.trace.launch
                         ? launchLabel(f.trace.launch, f.trace.context.phase, !!site)
-                        : "Flight · 批次通道 " + f.trace.lane}
+                        : tr("Flight · 批次通道 ", "Flight · Batch lane ") + f.trace.lane}
                   </span>
                 </>
               )}
@@ -563,10 +471,10 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
           </div>
           <div className="row actions">
             <Button variant="outline" icon={<Download />} onClick={() => open("export")}>
-              导出
+              {tr("导出", "Export")}
             </Button>
             <Button icon={<Bookmark />} onClick={() => open("note")}>
-              {notes.some((n) => n.seq === f.seq) ? "编辑标记" : "标记此拍"}
+              {notes.some((n) => n.seq === f.seq) ? tr("编辑标记", "Edit note") : tr("标记此拍", "Add note")}
             </Button>
           </div>
         </header>
@@ -576,7 +484,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             <span>{notice}</span>
             {feed.error && (
               <Button variant="outline" onClick={feed.reconnect}>
-                重试
+                {tr("重试", "Retry")}
               </Button>
             )}
           </Alert>
@@ -586,9 +494,15 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             {issues.length > 0 && (
               <Alert className="alert row between border-border rounded-md" role="status">
                 <CircleAlert />
-                <span>{issues.length} 个变量存在缺测、陈旧、越界或无效动作</span>
+                <span>
+                  {issues.length}
+                  {tr(
+                    " 个变量存在缺测、陈旧、越界或无效动作",
+                    " variables with missing, stale or invalid data",
+                  )}
+                </span>
                 <Button variant="ghost" onClick={showVariables}>
-                  查看变量
+                  {tr("查看变量", "View variables")}
                 </Button>
               </Alert>
             )}
@@ -606,7 +520,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             <Chart frames={frames} f={display} jump={jump} />
             <details ref={variables} className="workspace-fold">
               <summary>
-                全部变量{" "}
+                {tr("全部变量", "All variables")}{" "}
                 <small>
                   {f.cv.length} CV · {f.mv.length} MV
                 </small>
@@ -619,7 +533,8 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
           <>
             <details className="workspace-fold" ref={log} open={!f.trace || undefined}>
               <summary>
-                事件与标记 <small>窗口内 {list.length} 条</small>
+                {tr("事件与标记", "Events and notes")}{" "}
+                <small>{tr("窗口内 " + list.length + " 条", list.length + " in view")}</small>
               </summary>
               <Log
                 list={list}
@@ -642,7 +557,12 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
       <div className="transport">
         {!demo && frozen && (
           <div className="freeze-note">
-            {feed.error ? "离线查看" : playing ? "历史回放" : "画面已定格"} · 最新收到 #{latest.seq}
+            {feed.error
+              ? tr("离线查看", "Offline")
+              : playing
+                ? tr("历史回放", "Replay")
+                : tr("画面已定格", "Frozen")}{" "}
+            · {tr("最新收到", "Latest")} #{latest.seq}
             {updated && (
               <Button
                 variant="link"
@@ -651,14 +571,14 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                   freeze(frames.map((t) => (t === f ? updated : t)))
                 }}
               >
-                有新回执，更新此拍
+                {tr("有新回执，更新此拍", "Update frame with new feedback")}
               </Button>
             )}
           </div>
         )}
         <div className="player">
           <div className="row controls">
-            <Tool label="上一拍" disabled={!idx} onClick={() => seek(idx - 1)}>
+            <Tool label={tr("上一拍", "Previous frame")} disabled={!idx} onClick={() => seek(idx - 1)}>
               <ChevronLeft />
             </Tool>
             <Tool
@@ -675,25 +595,35 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                 <Play fill="currentColor" />
               )}
             </Tool>
-            <Tool label="下一拍" disabled={idx === frames.length - 1} onClick={() => seek(idx + 1)}>
+            <Tool
+              label={tr("下一拍", "Next frame")}
+              disabled={idx === frames.length - 1}
+              onClick={() => seek(idx + 1)}
+            >
               <ChevronRight />
             </Tool>
             <Button
               variant="ghost"
               className="speed"
-              title="回放速度（拍/秒）"
+              title={tr("回放速度（拍/秒）", "Speed (frames/s)")}
               onClick={() => setSpeed(speed === 4 ? 1 : speed * 2)}
             >
-              {speed} 拍/s
+              {speed} {tr("拍/s", "fps")}
             </Button>
           </div>
           <div className="row readout">
-            <b title={f.trace ? "第 " + f.seq + " 拍 · 原始步 " + f.trace.step : "第 " + f.seq + " 拍"}>
+            <b
+              title={
+                f.trace
+                  ? tr("第 ", "Frame ") + f.seq + tr(" 拍 · 原始步 ", " · Source step ") + f.trace.step
+                  : tr("第 ", "Frame ") + f.seq + tr(" 拍", " ")
+              }
+            >
               #{f.seq}
             </b>
             <span title={clock(f.ts, true)}>{clock(f.ts)}</span>
           </div>
-          <div className="timeline" title="回放时间轴">
+          <div className="timeline" title={tr("回放时间轴", "Timeline")}>
             <div className="track">
               {frames.map((t, i) =>
                 marks.has(t.seq) ? (
@@ -714,8 +644,11 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
             <Slider
               ref={(el) => {
                 const thumb = el?.querySelector('[role="slider"]')
-                thumb?.setAttribute("aria-label", "回放时间轴")
-                thumb?.setAttribute("aria-valuetext", "第 " + f.seq + " 拍 " + clock(f.ts))
+                thumb?.setAttribute("aria-label", tr("回放时间轴", "Timeline"))
+                thumb?.setAttribute(
+                  "aria-valuetext",
+                  tr("第 ", "Frame ") + f.seq + tr(" 拍 ", " ") + clock(f.ts),
+                )
               }}
               min={0}
               max={Math.max(1, frames.length - 1)}
@@ -727,7 +660,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
           <div className="row tools">
             {!!clipped.length && (
               <Button variant="ghost" className="limit" onClick={() => open(clipped[0].id)}>
-                限幅 {clipped.length}
+                {tr("限幅", "Limited")} {clipped.length}
               </Button>
             )}
             {!demo && (
@@ -737,7 +670,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                 disabled={!frozen}
                 icon={<Radio />}
               >
-                {frozen ? "回到最新" : "跟随"}
+                {frozen ? tr("回到最新", "Go live") : tr("跟随", "Follow")}
               </Button>
             )}
           </div>
@@ -745,19 +678,22 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
       </div>
       {modal === "note" && (
         <Modal
-          title={"标记第 " + f.seq + " 拍"}
-          description={clock(f.ts, true) + " · 刷新或切换实例会清除标记"}
+          title={tr("标记第 ", "Note on frame ") + f.seq + tr(" 拍", " ")}
+          description={
+            clock(f.ts, true) +
+            tr(" · 刷新或切换实例会清除标记", " · Notes are cleared on reload or session change")
+          }
           close={close}
         >
           <div className="field">
-            <label htmlFor="note-text">标记内容</label>
+            <label htmlFor="note-text">{tr("标记内容", "Note")}</label>
             <Input
               id="note-text"
               autoFocus
-              aria-label="标记内容"
+              aria-label={tr("标记内容", "Note")}
               maxLength={150}
               value={memo}
-              placeholder="记录此刻的观察"
+              placeholder={tr("记录此刻的观察", "Add an observation")}
               onChange={(e) => setMemo(e.target.value.replace(/[\u0000-\u001f\u007f]/g, " "))}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing && memo.trim()) saveNote(memo.trim())
@@ -767,25 +703,30 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
           <div className="row end">
             {notes.some((n) => n.seq === f.seq) && (
               <Button variant="ghost" onClick={() => saveNote("")}>
-                移除标记
+                {tr("移除标记", "Remove note")}
               </Button>
             )}
             <Button variant="primary" disabled={!memo.trim()} onClick={() => saveNote(memo.trim())}>
-              保存标记
+              {tr("保存标记", "Save note")}
             </Button>
           </div>
         </Modal>
       )}
       {modal === "export" && (
         <Modal
-          title="导出推理记录"
-          description="含模型与工艺数据，请妥善保管。"
+          title={tr("导出推理记录", "Export inference data")}
+          description={tr(
+            "含模型与工艺数据，请妥善保管。",
+            "Contains model and process data. Store securely.",
+          )}
           close={() => !saving && close()}
         >
           <div className="stack">
             {info.launcher && f.trace?.launch && (
               <div className="row between wrap">
-                <span>整次会话 · 原始记录与训练片段</span>
+                <span>
+                  {tr("整次会话 · 原始记录与训练片段", "Full session · Raw records and training clips")}
+                </span>
                 {(f.trace.launch.mqtt || f.trace.launch.http) && (
                   <Journal feed={feed} episode={f.run} fail={setSaveError} />
                 )}
@@ -793,7 +734,7 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
               </div>
             )}
             <div className="row wrap">
-              <span>范围</span>
+              <span>{tr("范围", "Range")}</span>
               <div className="seg">
                 {(["all", "now"] as const).map((s, i) => (
                   <Button
@@ -803,13 +744,13 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                     disabled={saving}
                     onClick={() => range(s)}
                   >
-                    {["保留窗口", "当前拍"][i]}
+                    {[tr("保留窗口", "Available window"), tr("当前拍", "Current frame")][i]}
                   </Button>
                 ))}
               </div>
             </div>
             <div className="row wrap">
-              <span>格式</span>
+              <span>{tr("格式", "Format")}</span>
               <div className="seg">
                 {(["json", "csv", "html", "zip"] as const)
                   .filter((t) => t !== "zip" || canPack)
@@ -824,26 +765,37 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                         file(t)
                       }}
                     >
-                      {t === "zip" ? "诊断包" : t.toUpperCase()}
+                      {t === "zip" ? tr("诊断包", "Diagnostics") : t.toUpperCase()}
                     </Button>
                   ))}
               </div>
             </div>
             <div className="row context wrap" role="status">
-              <span>{clip.length} 拍</span>
+              <span>
+                {clip.length} {tr("拍", "frames")}
+              </span>
               <i />
-              <span>{format === "zip" ? "不含标记" : clipNotes.length + " 条标记"}</span>
+              <span>
+                {format === "zip"
+                  ? tr("不含标记", "Notes excluded")
+                  : clipNotes.length + tr(" 条标记", " notes")}
+              </span>
               {format === "zip" && (
                 <>
                   <i />
-                  <span>上限 240 步 · 16 MiB</span>
+                  <span>{tr("上限 240 步 · 16 MiB", "Up to 240 steps · 16 MiB")}</span>
                 </>
               )}
-              {format === "html" && <span className="warn">未加密</span>}
+              {format === "html" && <span className="warn">{tr("未加密", "Unencrypted")}</span>}
             </div>
             {format === "zip" && (tooLarge || !canPack) && (
               <p className="warn">
-                {tooLarge ? "所选范围超过 240 步，请选择当前拍。" : "当前无法访问原始记录，请选择其他格式。"}
+                {tooLarge
+                  ? tr("所选范围超过 240 步，请选择当前拍。", "Over 240 steps. Select the current frame.")
+                  : tr(
+                      "当前无法访问原始记录，请选择其他格式。",
+                      "Raw data unavailable. Choose another format.",
+                    )}
               </p>
             )}
             {saveError && (
@@ -880,15 +832,18 @@ function Workspace({ feed, page, navigate }: { feed: Feed; page: number; navigat
                     format === "zip" && e instanceof Error
                       ? e.message
                       : format === "html"
-                        ? "无法打包离线工作台，请重试或使用 JSON 保存片段。"
-                        : "导出失败，请缩小所选范围后重试。",
+                        ? tr(
+                            "无法打包离线工作台，请重试或使用 JSON 保存片段。",
+                            "Cannot create an offline view. Retry or save as JSON.",
+                          )
+                        : tr("导出失败，请缩小所选范围后重试。", "Export failed. Try a shorter range."),
                   )
                 } finally {
                   setSaving(false)
                 }
               }}
             >
-              下载文件
+              {tr("下载文件", "Download")}
             </Button>
           </div>
         </Modal>
@@ -904,7 +859,7 @@ function RunInfo({ info, frames }: { info: State; frames: Frame[] }) {
   const run = info.runs.find((r) => r.run === f.run)
   return (
     <details className="workspace-fold">
-      <summary>运行信息</summary>
+      <summary>{tr("运行信息", "Runtime details")}</summary>
       <div className="stack">
         {info.flight && <Recorder info={info} run={run} />}
         <Health f={f} frames={frames} demo={info.demo} replay={info.replay} rejected={info.rejected} />
@@ -924,7 +879,7 @@ function Shell() {
       : (chosenPage ?? 0) >= LAUNCH
         ? 0
         : (chosenPage ?? 0)
-  const title = monitor ? "现场监控" : pages[page]
+  const title = monitor ? tr("现场监控", "Live monitor") : pages()[page]
   const managed = !!feed.info?.launcher
   useEffect(() => {
     if (!managed) return
@@ -934,7 +889,6 @@ function Shell() {
       document.title = previous
     }
   }, [managed, title])
-  const [help, show] = useState(false)
   function navigate(i: number) {
     if (i === INTERFACE) openSettings(true)
     setPage(i)
@@ -962,7 +916,6 @@ function Shell() {
         }}
         offline={!!feed.error}
         switchRun={view}
-        help={() => show(true)}
       />
       <SidebarInset className="stage">
         <MobileBar page={title} />
@@ -987,10 +940,9 @@ function Shell() {
             navigate={navigate}
           />
         ) : (
-          page < LAUNCH && <Gate feed={feed} help={() => show(true)} />
+          page < LAUNCH && <EmptyFeed feed={feed} />
         )}
       </SidebarInset>
-      {help && <Help close={() => show(false)} launch={!!feed.info?.launcher} monitor={monitor} />}
     </>
   )
 }

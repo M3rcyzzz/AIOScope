@@ -331,7 +331,7 @@ def main(arg):
         remove_release(state["previous"])
     require(systemctl("is-active", "--quiet", VIEW, check=False),
             f"Recording is active. Viewer failed. Check journalctl -u {VIEW}")
-    print("AIO Scope ready. Default URL http://127.0.0.1:8765/   Private token file /run/aio-scope/token")
+    print("AIO Scope ready. Default URL http://127.0.0.1:8765/")
     print(f"Inference drop-in {CONF}/inference.conf was NOT activated.")
 
 

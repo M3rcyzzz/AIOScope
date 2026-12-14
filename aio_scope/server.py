@@ -150,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         # Opening a direct link to the public app shell is OK. Never accept
         # cross-origin API calls, iframes or embedded resources.
-        navigation = (route in ("/", "/index.html")
+        navigation = (route in ("/", "/index.html", "/monitor")
                       and self.headers.get("Sec-Fetch-Mode") == "navigate"
                       and self.headers.get("Sec-Fetch-Dest") == "document")
         if (len(self.headers.get_all("Host", [])) != 1 or len(self.headers.get_all("Origin", [])) > 1
@@ -163,14 +163,26 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if route.startswith("/api/") and self.server.token:
             auth = self.headers.get_all("Authorization", [])
-            supplied = auth[0].encode() if len(auth) == 1 else b""
-            if self.server.monitor_token and hmac.compare_digest(supplied, b"Bearer " + self.server.monitor_token):
-                if write or route not in ("/api/health", "/api/runs", "/api/launcher/trend"):
-                    self.send_error(403)
+            # The loopback UI trusts access to the workstation. Fetch metadata
+            # protects against foreign pages, not other local users or tunnels.
+            # Explicit API credentials never fall back to browser access.
+            if auth:
+                supplied = auth[0].encode() if len(auth) == 1 else b""
+                if self.server.monitor_token and hmac.compare_digest(supplied, b"Bearer " + self.server.monitor_token):
+                    self.monitor = True
+                elif not hmac.compare_digest(supplied, b"Bearer " + self.server.token):
+                    self.send_error(401)
                     return False
-                self.monitor = True
-            elif not hmac.compare_digest(supplied, b"Bearer " + self.server.token):
-                self.send_error(401)
+            else:
+                view = self.headers.get_all("X-Scope-View", [])
+                if (view not in (["workbench"], ["monitor"])
+                        or self.headers.get_all("Sec-Fetch-Site") != ["same-origin"]):
+                    self.send_error(401)
+                    return False
+                self.monitor = view == ["monitor"]
+            if self.monitor and (not self.server.launcher or write
+                                 or route not in ("/api/health", "/api/runs", "/api/launcher/trend")):
+                self.send_error(403)
                 return False
         return True
 
@@ -271,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized(route):
             return
         if not route.startswith("/api/"):
-            asset = self.server.assets.get("/index.html" if route == "/" else route)
+            asset = self.server.assets.get("/index.html" if route in ("/", "/monitor") else route)
             if asset is None:
                 return self.send_error(404)
             mime, body = asset
@@ -447,7 +459,6 @@ def serve(args):
             from aio.flight.store import writer_lock
             stack.enter_context(writer_lock(args.state / "scope"))
         token = _token(args.token_file)
-        print(f"访问令牌文件 {args.token_file}", flush=True)
         if hasattr(args, "db"):
             from .flight import FlightStore
             store = FlightStore(args.db, lane=args.lane, episode=args.episode, snapshot=args.command == "open")
@@ -465,7 +476,6 @@ def serve(args):
             server.monitor_token = _token(monitor)
             if hmac.compare_digest(server.monitor_token, token):
                 raise ValueError("操作令牌和监控令牌必须独立")
-            print(f"只读监控令牌文件 {monitor}", flush=True)
             stack.enter_context(supervised_collector(args))
             server.launcher = stack.enter_context(closing(Launcher(args)))
             if args.mqtt_model is not None:
@@ -481,6 +491,8 @@ def serve(args):
         label = {"open": "文件回放", "watch": "轻量观测",
                  "view": "采集记录", "run": "采集与观测", "launch": "现场运行"}[args.command]
         print(f"AIO Scope · {label}  http://127.0.0.1:{server.server_port}/", flush=True)
+        if server.launcher:
+            print(f"只读视图  http://127.0.0.1:{server.server_port}/monitor", flush=True)
         while not stop.is_set():
             if collector and collector.poll() is not None:
                 raise RuntimeError("采集进程已提前退出")

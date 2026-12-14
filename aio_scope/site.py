@@ -66,6 +66,34 @@ def decode(raw):
         raise ValueError("invalid_json") from exc
 
 
+def _configured_cv(row):
+    """Resolve operator inputs before computing a v1 identity. Never infer fields on replay."""
+    require(isinstance(row, dict) and row.get("role") in ("track", "zone", "dv"),
+            "CV 角色应为 track、zone 或 dv")
+    cv = row.copy()
+    tracking = cv["role"] == "track"
+    cv.setdefault("priority", 1 if tracking else 0)
+    if tracking:
+        # A v1 row already carries its precision via tol or, if omitted, scale.
+        precision = cv.pop("precision", cv.get("tol", cv.get("scale")))
+        require(number(precision) and precision > 0, "跟踪点需要正的单侧精度 precision")
+        require("tol" not in cv or cv["tol"] == precision, "跟踪点的 precision 和 tol 应相同")
+        if cv.get("scale") is None:
+            cv["scale"] = precision
+        elif cv["scale"] != precision:
+            cv.setdefault("tol", precision)
+    else:
+        require(cv.pop("precision", None) is None, "只有跟踪点可填写 precision")
+        if cv.get("scale") is None:
+            low, high = cv.get("min"), cv.get("max")
+            require(number(low) and number(high) and low < high, "通道上下限无效")
+            half = (high - low) / 2
+            require(half > 0, "观察范围过小，无法计算标度")
+            # Match the workbench's JSON representation for newly derived integer values.
+            cv["scale"] = int(half) if half.is_integer() else half
+    return cv
+
+
 def validate(p, *, uploaded=False):
     fields = ("v", "site", "unit", "environment", "broker", "period_ms", "max_age_ms",
               "command_ttl_ms", "ack_timeout_ms", "cv", "mv", "pairing", "gain_sign")
@@ -122,6 +150,8 @@ def validate(p, *, uploaded=False):
     require(p["environment"] != "bench" or local, "联调配置只允许回环地址")
     require(p["environment"] != "bench" or p["site"] == "bench", "联调专用站点名为 bench")
     require(p["environment"] != "field" or p["site"] != "bench", "现场与联调需使用不同的站点名")
+    require(isinstance(p["cv"], list) and 1 <= len(p["cv"]) <= 256, "请核对通道数量")
+    p = {**p, "cv": [_configured_cv(row) for row in p["cv"]]}
     if managed:
         return validate_channels(p)
     for name in ("password_file", "key_file", "cert_file", "ca_file"):
@@ -186,11 +216,18 @@ def _read(path, limit):
         return data
 
 
-def read_profile(path):
+def read_settings(path):
+    """Keep entered CV settings separate from the resolved v1 data used by workers."""
     try:
-        return validate(decode(_read(path, MAX_PROFILE)))
+        source = decode(_read(path, MAX_PROFILE))
+        return validate(source), source["cv"]
     except OSError as exc:
         raise ValueError("无法读取接口配置，请检查路径和权限") from exc
+
+
+def read_profile(path):
+    profile, _ = read_settings(path)
+    return profile
 
 
 def station_profile(p):

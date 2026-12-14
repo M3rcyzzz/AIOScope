@@ -1,3 +1,4 @@
+import { tr, locale, serverText } from "./i18n"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   Activity,
@@ -26,6 +27,7 @@ import {
   channels,
   csv,
   groupEvents,
+  incidentLabel,
   isCV,
   reading,
   sampleTime,
@@ -38,10 +40,10 @@ import { ReportPlot } from "./ReportPlot"
 import { MobileBar, ShellProvider, WorkspaceHeader } from "./shell"
 import { AntTag, Button, Choice, Empty, Grid, Modal, Panel, Tool } from "./ui"
 
-const pages = ["决策时间线", "单步数据", "模型与通道"]
 const icons = [Activity, Braces, Cpu]
 type Channels = ReturnType<typeof channels>
 
+const steps = (count: number) => tr(`${count} 步`, `${count} ${count === 1 ? "step" : "steps"}`)
 const onlyAdvice = (r: Step) => !r.applied && !r.sent && (r.reason === "scope_shadow" || r.mode === "shadow")
 
 function Stats({ data }: { data: Recording }) {
@@ -62,20 +64,34 @@ function Stats({ data }: { data: Recording }) {
     <dl className="flight-stats">
       {[
         [
-          "记录步数",
+          tr("记录步数", "Recorded steps"),
           rows.length,
           " / " + total,
-          total > rows.length ? "缺少 " + (total - rows.length) + " 步" : "窗口内无缺口",
+          total > rows.length
+            ? tr(`缺少 ${total - rows.length} 步`, `${steps(total - rows.length)} missing`)
+            : tr("窗口内无缺口", "No gaps in this window"),
         ],
         [
-          "有执行回执",
+          tr("有执行回执", "Confirmed"),
           ack,
-          "步",
-          shadowOnly ? "影子模式" : unconfirmed ? unconfirmed + " 步已发送未确认" : "",
+          tr("步", ack === 1 ? "step" : "steps"),
+          shadowOnly
+            ? tr("影子模式", "Shadow mode")
+            : unconfirmed
+              ? tr(`${unconfirmed} 步已发送未确认`, `${unconfirmed} sent without confirmation`)
+              : "",
         ],
-        ["动作有差异", changed, "步"],
-        ["数据质量异常", poor, "步", rows.length - times.length + " 步推理异常"],
-        ["推理耗时 P95", fmt(times[Math.ceil(times.length * 0.95) - 1], 2), "ms"],
+        [tr("动作有差异", "Move differences"), changed, tr("步", changed === 1 ? "step" : "steps")],
+        [
+          tr("数据质量异常", "Data quality issues"),
+          poor,
+          tr("步", poor === 1 ? "step" : "steps"),
+          tr(
+            `${rows.length - times.length} 步推理异常`,
+            `${rows.length - times.length} inference ${rows.length - times.length === 1 ? "error" : "errors"}`,
+          ),
+        ],
+        [tr("推理耗时 P95", "P95 latency"), fmt(times[Math.ceil(times.length * 0.95) - 1], 2), "ms"],
       ].map(([label, value, unit, hint]) => (
         <div key={label}>
           <dt>{label}</dt>
@@ -90,31 +106,38 @@ function Stats({ data }: { data: Recording }) {
 }
 
 function stepStatus(r: Step, { cv, mv }: Channels, selected: number) {
-  if (r.error) return r.error
+  if (r.error) return serverText(r.error)
   const f = r.flags
   const adjustment = f["服务调整"]
   const difference = f["执行差异"]
   if (adjustment?.length) {
     const i = adjustment.includes(selected) ? selected : adjustment[0]
-    return mv.labels[i] + " · 建议 " + fmt(r.proposed?.[i], 4) + " → 发送 " + fmt(r.sent?.[i], 4)
+    return (
+      mv.labels[i] +
+      tr(" · 建议 ", " · Proposed ") +
+      fmt(r.proposed?.[i], 4) +
+      tr(" → 发送 ", " → sent ") +
+      fmt(r.sent?.[i], 4)
+    )
   }
   if (difference?.length) {
     const i = difference.includes(selected) ? selected : difference[0]
     return (
       mv.labels[i] +
-      (r.sent ? " · 发送 " : " · 建议 ") +
+      (r.sent ? tr(" · 发送 ", " · Sent ") : tr(" · 建议 ", " · Proposed ")) +
       fmt((r.sent || r.proposed)?.[i], 4) +
-      " → 回执 " +
+      tr(" → 回执 ", " → applied ") +
       fmt(r.applied?.[i], 4)
     )
   }
-  if (f["测量缺失"]?.length) return f["测量缺失"].map((i) => cv.labels[i]).join("、") + " · 缺测"
-  if (f["回执标识不符"] || f["反馈维度不符"]) return "回执不匹配 · 已排除"
+  if (f["测量缺失"]?.length)
+    return f["测量缺失"].map((i) => cv.labels[i]).join(tr("、", ", ")) + tr(" · 缺测", " · Missing reading")
+  if (f["回执标识不符"] || f["反馈维度不符"]) return tr("回执不匹配 · 已排除", "Unmatched feedback excluded")
   if (f["设定变更"]?.length) {
     const i = f["设定变更"][0]
     return (
       cv.labels[i] +
-      " · 目标 " +
+      tr(" · 目标 ", " · Setpoint ") +
       fmt(r.cv_prev_target?.[i], 4) +
       " → " +
       fmt(r.cv_target?.[i], 4) +
@@ -125,7 +148,13 @@ function stepStatus(r: Step, { cv, mv }: Channels, selected: number) {
   const reason = [r.applied_context?.reason, r.sent_context?.reason, r.reason].find(
     (v) => v && v !== "scope_shadow",
   )
-  return reason || (r.applied ? "已收到执行回执" : onlyAdvice(r) ? "仅建议" : "执行未确认")
+  return reason
+    ? serverText(reason)
+    : r.applied
+      ? tr("已收到执行回执", "Execution confirmed")
+      : onlyAdvice(r)
+        ? tr("仅建议", "Advice only")
+        : tr("执行未确认", "Execution unconfirmed")
 }
 
 function Facts({ pairs }: { pairs: [string, ReactNode][] }) {
@@ -146,13 +175,21 @@ function Facts({ pairs }: { pairs: [string, ReactNode][] }) {
 }
 
 function ChannelsView({ r, names }: { r: Step; names: Channels }) {
-  if (r.error) return <Empty title="推理异常" detail={r.error} />
+  if (r.error) return <Empty title={tr("推理异常", "Inference error")} detail={serverText(r.error)} />
   return (
     <>
       <section>
-        <h2>受控变量</h2>
+        <h2>{tr("受控变量", "Controlled variables")}</h2>
         <Grid
-          headers={["通道", "测量", "设定", "下界", "上界", ...(r.surprise ? ["M3 预测偏差"] : []), "单位"]}
+          headers={[
+            tr("通道", "Channel"),
+            tr("测量", "Measured"),
+            tr("设定", "Setpoint"),
+            tr("下界", "Lower limit"),
+            tr("上界", "Upper limit"),
+            ...(r.surprise ? [tr("M3 预测偏差", "M3 prediction error")] : []),
+            tr("单位", "Unit"),
+          ]}
           rows={names.cv.labels.map((name, i) => {
             const v = reading(r, i, 0)
             return [
@@ -168,9 +205,17 @@ function ChannelsView({ r, names }: { r: Step; names: Channels }) {
         />
       </section>
       <section>
-        <h2>操纵变量 · 归一化动作</h2>
+        <h2>{tr("操纵变量 · 归一化动作", "Manipulated variables · Normalized moves")}</h2>
         <Grid
-          headers={["通道", "模型建议", "服务发送", "执行回执", "下步观测位移", "当前位置", "位置单位"]}
+          headers={[
+            tr("通道", "Channel"),
+            tr("模型建议", "Model proposal"),
+            tr("服务发送", "Sent by service"),
+            tr("执行回执", "Applied"),
+            tr("下步观测位移", "Next observed move"),
+            tr("当前位置", "Current position"),
+            tr("位置单位", "Position unit"),
+          ]}
           rows={names.mv.labels.map((name, i) => {
             const v = reading(r, 0, i)
             return [
@@ -194,25 +239,28 @@ function Metadata({ data }: { data: Recording }) {
   return (
     <div className="stack flight-details">
       <Panel>
-        <h2>模型与通道</h2>
+        <h2>{tr("模型与通道", "Model & channels")}</h2>
         <Facts
           pairs={[
-            ["模型 SHA-256", <code>{session.model}</code>],
-            ["启动配置", runtime.launch && launchLabel(runtime.launch, rows[0].phase)],
-            ["权重文件 SHA-256", runtime.launch && <code>{runtime.launch.sha256}</code>],
-            ["会话", <code>{session.episode}</code>],
-            ["首条记录", sampleTime(rows[0])],
-            ["末条记录", sampleTime(rows.at(-1)!)],
-            ["CPU 线程", runtime.threads],
-            ["接入前步数", runtime.attached_after],
-            ["会话记录", session.calls + " 步"],
-            ["当前窗口", rows.length + " 步"],
-            ["批次通道", data.lane],
+            [tr("模型 SHA-256", "Model SHA-256"), <code>{session.model}</code>],
+            [tr("启动配置", "Launch settings"), runtime.launch && launchLabel(runtime.launch, rows[0].phase)],
+            [
+              tr("权重文件 SHA-256", "Weights SHA-256"),
+              runtime.launch && <code>{runtime.launch.sha256}</code>,
+            ],
+            [tr("会话", "Session"), <code>{session.episode}</code>],
+            [tr("首条记录", "First record"), sampleTime(rows[0])],
+            [tr("末条记录", "Last record"), sampleTime(rows.at(-1)!)],
+            [tr("CPU 线程", "CPU threads"), runtime.threads],
+            [tr("接入前步数", "Steps before attachment"), runtime.attached_after],
+            [tr("会话记录", "Session total"), steps(session.calls)],
+            [tr("当前窗口", "Current window"), steps(rows.length)],
+            [tr("批次通道", "Batch lane"), data.lane],
           ]}
         />
       </Panel>
       <Panel>
-        <h2>通道定义与运行信息</h2>
+        <h2>{tr("通道定义与运行信息", "Channel definitions and runtime details")}</h2>
         <pre id="meta">{JSON.stringify({ ...data, rows: undefined }, null, 2)}</pre>
       </Panel>
     </div>
@@ -258,13 +306,21 @@ function IncidentList({
     <>
       {pages > 1 && (
         <div className="row between flight-filter">
-          <Tool label="上一页事件" disabled={!page} onClick={() => setPage(page - 1)}>
+          <Tool
+            label={tr("上一页事件", "Previous event page")}
+            disabled={!page}
+            onClick={() => setPage(page - 1)}
+          >
             <ChevronLeft />
           </Tool>
           <small>
             {page + 1} / {pages}
           </small>
-          <Tool label="下一页事件" disabled={page === pages - 1} onClick={() => setPage(page + 1)}>
+          <Tool
+            label={tr("下一页事件", "Next event page")}
+            disabled={page === pages - 1}
+            onClick={() => setPage(page + 1)}
+          >
             <ChevronRight />
           </Tool>
         </div>
@@ -274,18 +330,18 @@ function IncidentList({
           const range = rows[e.start].k + (e.end > e.start ? "–" + rows[e.end].k : "")
           const labels = isCV(e.type) ? names.cv.labels : names.mv.labels
           const detail = e.channels.length
-            ? e.channels.map((i) => labels[i]).join("、")
+            ? e.channels.map((i) => labels[i]).join(tr("、", ", "))
             : sampleTime(rows[e.start]).slice(11)
           return (
             <SidebarMenuItem key={e.type + e.start}>
               <SidebarMenuButton
                 isActive={focused === e}
-                title={e.type + " · " + detail}
-                aria-label={e.type + " " + range}
+                title={incidentLabel(e.type) + " · " + detail}
+                aria-label={incidentLabel(e.type) + " " + range}
                 onClick={() => go(e)}
               >
                 <span className="incident-text">
-                  <b>{e.type}</b>
+                  <b>{incidentLabel(e.type)}</b>
                   <small>{detail}</small>
                 </span>
                 <span className="incident-step">{range}</span>
@@ -300,12 +356,18 @@ function IncidentList({
 
 function ReportView({ data }: { data: Recording }) {
   const { rows, session } = data
+  const language = locale()
+  const pages = [
+    tr("决策时间线", "Decision timeline"),
+    tr("单步数据", "Step details"),
+    tr("模型与通道", "Model & channels"),
+  ]
   const { state, isMobile, setOpenMobile, openMobile } = useSidebar()
   const expanded = isMobile || state === "expanded"
   const names = useMemo(() => channels(data), [data])
-  const stats = useMemo(() => <Stats data={data} />, [data])
+  const stats = useMemo(() => <Stats data={data} />, [data, language])
   const events = useMemo(() => groupEvents(rows), [rows])
-  const types = useMemo(() => ["全部类型", ...new Set(events.map((e) => e.type))], [events])
+  const types = useMemo(() => ["", ...new Set(events.map((e) => e.type))], [events])
   const [filter, setFilter] = useState(0)
   const selected = useMemo(
     () => (filter ? events.filter((e) => e.type === types[filter]) : events),
@@ -386,15 +448,20 @@ function ReportView({ data }: { data: Recording }) {
   const stepper = (
     <div className="row between">
       <h2 id="step" aria-live="polite">
-        原始步 {r.k}
+        {tr(`原始步 ${r.k}`, `Original step ${r.k}`)}
       </h2>
       <div className="row controls">
-        <Tool id="left" label="上一步" disabled={cursor === 0} onClick={() => step(cursor - 1)}>
+        <Tool
+          id="left"
+          label={tr("上一步", "Previous step")}
+          disabled={cursor === 0}
+          onClick={() => step(cursor - 1)}
+        >
           <ChevronLeft />
         </Tool>
         <Tool
           id="right"
-          label="下一步"
+          label={tr("下一步", "Next step")}
           disabled={cursor === rows.length - 1}
           onClick={() => step(cursor + 1)}
         >
@@ -413,7 +480,7 @@ function ReportView({ data }: { data: Recording }) {
             {pages.map((label, i) => {
               const Icon = icons[i]
               return (
-                <SidebarMenuItem key={label}>
+                <SidebarMenuItem key={i}>
                   <SidebarMenuButton
                     tooltip={label}
                     aria-label={label}
@@ -430,15 +497,17 @@ function ReportView({ data }: { data: Recording }) {
           {expanded && (
             <>
               <div className="group-title" id="count">
-                事件 · {selected.length}
+                {tr("事件", "Events")} · {selected.length}
               </div>
               {events.length ? (
                 <>
                   <div className="flight-filter">
                     <Choice
-                      label="事件筛选"
+                      label={tr("事件筛选", "Filter events")}
                       id="filter"
-                      options={types}
+                      options={types.map((type) =>
+                        type ? incidentLabel(type) : tr("全部类型", "All types"),
+                      )}
                       index={filter}
                       onChange={(i) => {
                         setFilter(i)
@@ -457,7 +526,7 @@ function ReportView({ data }: { data: Recording }) {
                 </>
               ) : (
                 <div className="flight-filter" role="status">
-                  暂无事件
+                  {tr("暂无事件", "No events")}
                 </div>
               )}
             </>
@@ -467,15 +536,15 @@ function ReportView({ data }: { data: Recording }) {
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
-                tooltip="读图说明"
-                aria-label="读图说明"
+                tooltip={tr("读图说明", "Chart guide")}
+                aria-label={tr("读图说明", "Chart guide")}
                 onClick={() => {
                   setOpenMobile(false)
                   setHelp(true)
                 }}
               >
                 <CircleHelp />
-                <span>读图说明</span>
+                <span>{tr("读图说明", "Chart guide")}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
@@ -489,27 +558,38 @@ function ReportView({ data }: { data: Recording }) {
               <div className="row wrap">
                 <h1>{session.stream}</h1>
                 <AntTag theme={session.ended ? "success" : "warning"}>
-                  {session.ended ? "已结束" : "未见结束标记"}
+                  {session.ended ? tr("已结束", "Ended") : tr("未见结束标记", "No end marker")}
                 </AntTag>
               </div>
               <div className="row wrap context">
                 <span>
-                  {data.runtime.arch === "aio_m2_omniplan" ? "M2 OmniPlan" : "M3 OmniFound"} · 离线报告
+                  {data.runtime.arch === "aio_m2_omniplan" ? "M2 OmniPlan" : "M3 OmniFound"} ·{" "}
+                  {tr("离线报告", "Offline report")}
                 </span>
                 <i />
                 <span>
-                  {rows[0].source ? "样本时间" : "主机时间"} {sampleTime(rows[0]).slice(0, 19)} UTC
+                  {rows[0].source ? tr("样本时间", "Sample time") : tr("主机时间", "Host time")}{" "}
+                  {sampleTime(rows[0]).slice(0, 19)} UTC
                 </span>
                 <i />
-                <span>批次通道 {data.lane}</span>
+                <span>
+                  {tr("批次通道", "Batch lane")} {data.lane}
+                </span>
                 {data.runtime.launch && <span>{launchLabel(data.runtime.launch, rows[0].phase)}</span>}
                 <i />
                 <span>
-                  原始步 {data.first}–{data.last}
+                  {tr("原始步", "Steps")} {data.first}–{data.last}
                 </span>
-                {!!data.runtime.attached_after && <span>接入前已运行 {data.runtime.attached_after} 步</span>}
+                {!!data.runtime.attached_after && (
+                  <span>
+                    {tr(
+                      `接入前已运行 ${data.runtime.attached_after} 步`,
+                      `${steps(data.runtime.attached_after)} before attachment`,
+                    )}
+                  </span>
+                )}
                 {(data.first > 0 || data.last + 1 < session.expected) && (
-                  <span>会话共记录 {session.calls} 步</span>
+                  <span>{tr(`会话共记录 ${session.calls} 步`, `${steps(session.calls)} recorded`)}</span>
                 )}
               </div>
             </div>
@@ -518,9 +598,14 @@ function ReportView({ data }: { data: Recording }) {
                 id="save"
                 icon={<Download />}
                 onClick={() => csv(rows.slice(first, last + 1), session.episode, cv, mv)}
-                title={"导出当前通道，原始步 " + rows[first].k + "–" + rows[last].k}
+                title={
+                  tr("导出当前通道，原始步 ", "Export selected channels, steps ") +
+                  rows[first].k +
+                  "–" +
+                  rows[last].k
+                }
               >
-                导出 CSV
+                {tr("导出 CSV", "Export CSV")}
               </Button>
             )}
           </header>
@@ -530,26 +615,31 @@ function ReportView({ data }: { data: Recording }) {
               <div className="flight-body">
                 <Panel className="flight-plot">
                   <div className="row between wrap">
-                    <h2>决策时间线</h2>
+                    <h2>{tr("决策时间线", "Decision timeline")}</h2>
                     <div className="row wrap">
                       <div className="seg">
                         <Button id="all" variant="ghost" aria-pressed={!zoom} onClick={() => setZoom(false)}>
-                          全程
+                          {tr("全程", "Full run")}
                         </Button>
                         <Button id="zoom" variant="ghost" aria-pressed={zoom} onClick={() => setZoom(true)}>
-                          前后 20 步
+                          {tr("前后 20 步", "±20 steps")}
                         </Button>
                       </div>
                       <div className="row controls">
                         <Tool
-                          label="上个事件"
+                          label={tr("上个事件", "Previous event")}
                           id="back"
                           disabled={!selected.length}
                           onClick={() => cycle(-1)}
                         >
                           <SkipBack />
                         </Tool>
-                        <Tool label="下个事件" id="next" disabled={!selected.length} onClick={() => cycle(1)}>
+                        <Tool
+                          label={tr("下个事件", "Next event")}
+                          id="next"
+                          disabled={!selected.length}
+                          onClick={() => cycle(1)}
+                        >
                           <SkipForward />
                         </Tool>
                       </div>
@@ -576,7 +666,7 @@ function ReportView({ data }: { data: Recording }) {
                       <div className="row wrap">
                         {Object.keys(r.flags).map((type) => (
                           <AntTag key={type} theme={severity(type)}>
-                            {type}
+                            {incidentLabel(type)}
                           </AntTag>
                         ))}
                       </div>
@@ -584,30 +674,48 @@ function ReportView({ data }: { data: Recording }) {
                     <span className={r.error ? "bad" : ""}>{stepStatus(r, names, mv)}</span>
                   </div>
                   <section>
-                    <h3>{names.mv.labels[mv] || "操纵变量"} · 归一化动作</h3>
+                    <h3>
+                      {names.mv.labels[mv] || tr("操纵变量", "Manipulated variable")} ·{" "}
+                      {tr("归一化动作", "Normalized moves")}
+                    </h3>
                     <Facts
                       pairs={[
-                        ["模型建议", fmt(actions.proposed, 6)],
-                        ["服务发送", fmt(actions.sent, 6)],
-                        ["执行回执", fmt(actions.applied, 6)],
-                        ["下步观测位移", fmt(actions.observed, 6)],
-                        ["当前位置", fmt(r.mv_pos?.[mv], 4) + " " + names.mv.unit(mv)],
+                        [tr("模型建议", "Model proposal"), fmt(actions.proposed, 6)],
+                        [tr("服务发送", "Sent by service"), fmt(actions.sent, 6)],
+                        [tr("执行回执", "Applied"), fmt(actions.applied, 6)],
+                        [tr("下步观测位移", "Next observed move"), fmt(actions.observed, 6)],
+                        [
+                          tr("当前位置", "Current position"),
+                          fmt(r.mv_pos?.[mv], 4) + " " + names.mv.unit(mv),
+                        ],
                       ]}
                     />
                   </section>
                   <section>
-                    <h3>调用信息</h3>
+                    <h3>{tr("调用信息", "Call details")}</h3>
                     <Facts
                       pairs={[
-                        ["请求", r.rid || "—"],
-                        ["接入端模式", r.mode === "shadow" ? "接入端影子" : modes[r.mode]],
-                        ["本地影子", r.reason === "scope_shadow" ? "已开启" : null],
-                        ["数据质量", quality[r.quality]],
-                        ["调用耗时", fmt(r.ms, 3) + " ms"],
-                        ["批号", r.batch],
-                        ["阶段", r.phase],
-                        ["执行来源", r.applied && actors[r.applied_context?.actor || "unknown"]],
-                        ["调用至回执记录", r.applied && fmt(r.applied_after_ms, 3) + " ms"],
+                        [tr("请求", "Request"), r.rid || "—"],
+                        [
+                          tr("接入端模式", "Source mode"),
+                          r.mode === "shadow" ? tr("接入端影子", "Source shadow") : modes[r.mode],
+                        ],
+                        [
+                          tr("本地影子", "Local shadow"),
+                          r.reason === "scope_shadow" ? tr("已开启", "On") : null,
+                        ],
+                        [tr("数据质量", "Data quality"), quality[r.quality]],
+                        [tr("调用耗时", "Latency"), fmt(r.ms, 3) + " ms"],
+                        [tr("批号", "Batch ID"), r.batch],
+                        [tr("阶段", "Phase"), r.phase],
+                        [
+                          tr("执行来源", "Applied by"),
+                          r.applied && actors[r.applied_context?.actor || "unknown"],
+                        ],
+                        [
+                          tr("调用至回执记录", "Time to feedback"),
+                          r.applied && fmt(r.applied_after_ms, 3) + " ms",
+                        ],
                       ]}
                     />
                   </section>
@@ -619,7 +727,7 @@ function ReportView({ data }: { data: Recording }) {
                       navigate(1)
                     }}
                   >
-                    查看本步数据
+                    {tr("查看本步数据", "View step details")}
                   </Button>
                 </Panel>
               </div>
@@ -630,7 +738,7 @@ function ReportView({ data }: { data: Recording }) {
               <div>
                 {stepper}
                 <small>
-                  {sampleTime(r)} · {r.rid || "未提供请求标识"}
+                  {sampleTime(r)} · {r.rid || tr("未提供请求标识", "No request ID")}
                 </small>
               </div>
               <CnTabs
@@ -639,7 +747,7 @@ function ReportView({ data }: { data: Recording }) {
                 items={[
                   {
                     key: "signals",
-                    label: "全部通道",
+                    label: tr("全部通道", "All channels"),
                     children: (
                       <div className="stack">
                         <ChannelsView r={r} names={names} />
@@ -648,7 +756,7 @@ function ReportView({ data }: { data: Recording }) {
                   },
                   {
                     key: "raw",
-                    label: "原始记录",
+                    label: tr("原始记录", "Raw record"),
                     children: <pre id="json">{JSON.stringify(r, null, 2)}</pre>,
                   },
                 ]}
@@ -659,21 +767,43 @@ function ReportView({ data }: { data: Recording }) {
         </div>
       </SidebarInset>
       {help && (
-        <Modal title="读图说明" description="AIO 推理记录 · 离线报告" close={() => setHelp(false)}>
+        <Modal
+          title={tr("读图说明", "Chart guide")}
+          description={tr("AIO 推理记录 · 离线报告", "AIO inference · Offline report")}
+          close={() => setHelp(false)}
+        >
           <p>
-            原始步从 0 开始。按左右方向键逐步查看，或从侧栏选择事件。相邻且涉及相同通道的同类事件合并显示。
+            {tr(
+              "原始步从 0 开始。按左右方向键逐步查看，或从侧栏选择事件。相邻且涉及相同通道的同类事件合并显示。",
+              "Steps start at 0. Use the arrow keys to move one step at a time or select an event in the sidebar. Consecutive events of the same type and channels are grouped.",
+            )}
           </p>
           <p>
-            横轴采用记录里的原始步号。测量缺失、时间异常、工况切换和记录缺口会断开对应曲线。区域上下界用阈值线表示。
+            {tr(
+              "横轴采用记录里的原始步号。测量缺失、时间异常、工况切换和记录缺口会断开对应曲线。区域上下界用阈值线表示。",
+              "The horizontal axis shows original step numbers. Lines break at missing readings, timing errors, changes in operating conditions and gaps in the recording. Threshold lines show range limits.",
+            )}
           </p>
           <p>
-            建议、发送、执行回执和下步观测位移以单步变化限幅为单位。下步观测位移由相邻位置计算，不能代替执行回执。
-            {data.runtime.arch !== "aio_m2_omniplan" && "预测偏差来自 M3 内部编码，单独出现时无法判断故障。"}
-            推理 P95 排除失败调用，计时没有强制同步 GPU。
+            {tr(
+              "建议、发送、执行回执和下步观测位移以单步变化限幅为单位。下步观测位移由相邻位置计算，不能代替执行回执。",
+              "Proposed, sent, applied and observed moves are in units of the per-step limit. Observed moves come from consecutive positions and cannot confirm execution. ",
+            )}
+            {data.runtime.arch !== "aio_m2_omniplan" &&
+              tr(
+                "预测偏差来自 M3 内部编码，单独出现时无法判断故障。",
+                "Prediction error comes from M3’s internal encoding. It cannot identify a fault by itself. ",
+              )}
+            {tr(
+              "推理 P95 排除失败调用，计时没有强制同步 GPU。",
+              "P95 latency excludes failed calls. Timing does not force GPU synchronization.",
+            )}
           </p>
           <p>
-            导出的 CSV 覆盖当前曲线窗口及所选 CV 和 MV
-            通道。时间以纳秒记录，有样本时间时优先使用，否则使用主机时间。
+            {tr(
+              "导出的 CSV 覆盖当前曲线窗口及所选 CV 和 MV 通道。时间以纳秒记录，有样本时间时优先使用，否则使用主机时间。",
+              "The CSV includes the visible window for the selected CV and MV. Timestamps are in nanoseconds, using sample time when available and host time otherwise.",
+            )}
           </p>
         </Modal>
       )}
@@ -703,6 +833,12 @@ export default function Report() {
       <ReportView data={data} />
     </ShellProvider>
   ) : (
-    <Empty title="无法打开推理记录" detail="报告缺少有效的记录。请从原始 .flight 文件重新生成报告。" />
+    <Empty
+      title={tr("无法打开推理记录", "Cannot open recording")}
+      detail={tr(
+        "报告缺少有效的记录。请从原始 .flight 文件重新生成报告。",
+        "No valid records found. Regenerate the report from the original .flight file.",
+      )}
+    />
   )
 }

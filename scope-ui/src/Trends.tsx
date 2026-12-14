@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import { useEffect, useState } from "react"
 import { usePlotSize } from "./Chart"
 import { clock, fmt } from "./data"
@@ -8,13 +9,6 @@ import type { TrendRow, useFeed } from "./useFeed"
 
 type Read = ReturnType<typeof useFeed>["trend"]
 type Line = { label: string; col: number }
-const measure = [{ label: "实测", col: 2 }]
-const control = [
-  { label: "实测", col: 4 },
-  { label: "建议", col: 5 },
-  { label: "已发送", col: 6 },
-  { label: "回执", col: 7 },
-]
 
 function stamp(ms: number, period: number) {
   return clock(ms / 1000) + (period < 1000 ? "." + String(ms % 1000).padStart(3, "0") : "")
@@ -80,7 +74,13 @@ function Plot({
             height={150}
             role="group"
             tabIndex={0}
-            aria-label={label + "，左右键逐拍查看，Esc 返回最新一拍"}
+            aria-label={
+              label +
+              tr(
+                "，左右键逐拍查看，Esc 返回最新一拍",
+                ". Use the arrow keys to step through readings. Press Esc for the latest.",
+              )
+            }
             onKeyDown={(e) => {
               if (e.key === "Escape") point()
               if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -141,7 +141,9 @@ function Plot({
             </text>
           </svg>
         ) : (
-          <div className="trend-empty">{current ? "暂无有效读数" : "等待读数"}</div>
+          <div className="trend-empty">
+            {current ? tr("暂无有效读数", "No valid readings") : tr("等待读数", "Waiting for readings")}
+          </div>
         )}
       </div>
       <div className="row wrap trend-legend">
@@ -203,18 +205,29 @@ export function Trends({
   }, [read, episode, cv, mv, period])
   const current = rows.find((row) => row[0] === cursor) || rows.at(-1)
   const common = { period, cursor, point, rows }
+  const measure = [{ label: tr("实测", "Measured"), col: 2 }]
+  const control = [
+    { label: tr("实测", "Measured"), col: 4 },
+    { label: tr("建议", "Proposed"), col: 5 },
+    { label: tr("已发送", "Sent"), col: 6 },
+    { label: tr("回执", "Applied"), col: 7 },
+  ]
   return (
-    <section className="live-trends" aria-label="工程量趋势">
+    <section className="live-trends" aria-label={tr("工程量趋势", "Trends in engineering units")}>
       <div className="row between wrap">
-        <h3>实时趋势</h3>
+        <h3>{tr("实时趋势", "Live trends")}</h3>
         {error ? (
           <span className="warn" role="alert">
-            趋势更新中断，请核对采样时间
+            {tr("趋势更新中断，请核对采样时间", "Trend updates stopped. Check the sample time.")}
           </span>
         ) : (
           current && (
             <small>
-              {stamp(current[1], period)} · 第 {current[0] + 1} 拍 · 最近 {rows.length} 拍
+              {stamp(current[1], period)} ·{" "}
+              {tr(
+                `第 ${current[0] + 1} 拍 · 最近 ${rows.length} 拍`,
+                `Step ${current[0] + 1} · Last ${rows.length} ${rows.length === 1 ? "step" : "steps"}`,
+              )}
             </small>
           )
         )}
@@ -224,7 +237,7 @@ export function Trends({
           <div className="row">
             <b>CV</b>
             <Choice
-              label="趋势 CV"
+              label={tr("趋势 CV", "CV trend")}
               options={site.cv.map((r) => r.id + " · " + r.unit)}
               index={cv}
               onChange={setCV}
@@ -233,14 +246,16 @@ export function Trends({
           <Plot
             {...common}
             label={"CV " + site.cv[cv].id}
-            lines={site.cv[cv].role === "track" ? [...measure, { label: "目标", col: 3 }] : measure}
+            lines={
+              site.cv[cv].role === "track" ? [...measure, { label: tr("目标", "Setpoint"), col: 3 }] : measure
+            }
           />
         </div>
         <div>
           <div className="row">
             <b>MV</b>
             <Choice
-              label="趋势 MV"
+              label={tr("趋势 MV", "MV trend")}
               options={site.mv.map((r) => r.id + " · " + r.unit)}
               index={mv}
               onChange={setMV}

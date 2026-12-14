@@ -84,9 +84,14 @@ class Launcher:
     def _read_profile(self):
         self.profile_error = ""
         self.profile = None
+        self.scale_overrides = []
         if self.local_profile or self.site_path.exists():
             try:
-                self.profile = self._public(site.read_profile(self.site_path))
+                profile, configured = site.read_settings(self.site_path)
+                self.profile = self._public(profile)
+                # A legacy tracking row without precision may use scale as its only tolerance.
+                self.scale_overrides = [r["id"] for r in configured if r.get("scale") is not None
+                                        and (r["role"] != "track" or "precision" in r)]
             except ValueError as exc:
                 self.profile_error = str(exc)
 
@@ -208,7 +213,7 @@ class Launcher:
                 if not profile.get("managed"):
                     broker.update({k: previous["broker"][k] for k in ("username", "password")
                                    if k in previous["broker"]})
-            site.validate(profile, uploaded=True)
+            profile = site.validate(profile, uploaded=True)
             public = self._public(profile)
             if not self.proc:
                 managed.preflight(profile)
@@ -225,11 +230,13 @@ class Launcher:
             if profile.get("managed"):
                 managed.identity(profile, self.state, create=True)
                 if keep:
-                    broker["verifier"] = previous["broker"]["verifier"]
+                    profile["broker"]["verifier"] = previous["broker"]["verifier"]
                 else:
                     credential = managed.issue(profile, self.state)
-            site.validate(profile)
-            encoded = encode(profile)
+            profile = site.validate(profile)
+            # Persist the original requirements and the newly issued verifier atomically.
+            # The worker and published interface always see the resolved numeric profile.
+            encoded = encode({**profile, "cv": data["profile"]["cv"]})
             site.require(len(encoded) <= site.MAX_PROFILE, "接口配置超过大小限制")
             self._forget()
             self._store(self.site_path, encoded)
@@ -287,6 +294,7 @@ class Launcher:
                 "lab": False, "models": [x for _, x in self.models.values()],
                 "more": self.more, "importLimit": MAX_IMPORT if self.allow_import else 0,
                 "directory": str(self.directory or self.library), "socket": str(self.infer),
+                "scaleOverrides": self.scale_overrides,
                 "site": self.profile, "siteEditable": self.editable, "siteError": self.profile_error,
                 "capabilities": self.capabilities, "mqttMissing": self.mqtt_missing,
                 "missing": self.requirements, **self.ops.summary(),

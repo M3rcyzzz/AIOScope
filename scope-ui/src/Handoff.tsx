@@ -1,3 +1,4 @@
+import { tr, serverText, locale } from "./i18n"
 import { useEffect, useMemo, useState } from "react"
 import {
   ArrowLeft,
@@ -33,7 +34,7 @@ export function Credential({ result, close }: { result: Reply; close: () => void
   const secret = credential?.token ?? credential?.password ?? ""
   const address = baseAddress(initial(site))
   return (
-    <Modal wide title="保存接入凭据" close={() => setWarning(true)}>
+    <Modal wide title={tr("保存接入凭据", "Save client credentials")} close={() => setWarning(true)}>
       <div className="stack interface">
         <div className="row wrap">
           <KeyRound />
@@ -41,30 +42,34 @@ export function Credential({ result, close }: { result: Reply; close: () => void
             {site.site} / {site.unit}
           </b>
           <span>{address}</span>
-          <AntTag theme="warning">凭据仅显示一次</AntTag>
+          <AntTag theme="warning">{tr("凭据仅显示一次", "Credentials shown only once")}</AntTag>
         </div>
         {result.launchError && (
           <p role="alert" className="bad">
-            {result.launchError}
+            {serverText(result.launchError)}
           </p>
         )}
         {credential?.username ? (
           <p>
-            MQTT 用户名 <b>{credential.username}</b> · 一个执行端连接
+            {tr("MQTT 用户名", "MQTT username")} <b>{credential.username}</b>{" "}
+            {tr("· 一个执行端连接", "· One controller connection")}
           </p>
         ) : (
-          <p>Authorization: Bearer &lt;令牌&gt;</p>
+          <p>{tr("Authorization: Bearer <令牌>", "Authorization: Bearer <token>")}</p>
         )}
         <div className="row">
           <Input
-            aria-label="接入凭据"
+            aria-label={tr("接入凭据", "Client credentials")}
             type={visible ? "text" : "password"}
             value={secret}
             readOnly
             autoComplete="off"
             onFocus={(e) => e.target.select()}
           />
-          <Tool label={visible ? "隐藏凭据" : "显示凭据"} onClick={() => show(!visible)}>
+          <Tool
+            label={visible ? tr("隐藏凭据", "Hide credentials") : tr("显示凭据", "Show credentials")}
+            onClick={() => show(!visible)}
+          >
             {visible ? <EyeOff /> : <Eye />}
           </Tool>
           <Button
@@ -80,17 +85,27 @@ export function Credential({ result, close }: { result: Reply; close: () => void
               }
             }}
           >
-            {copy === "done" ? "已复制" : credential?.token ? "复制令牌" : "复制密码"}
+            {copy === "done"
+              ? tr("已复制", "Copied")
+              : credential?.token
+                ? tr("复制令牌", "Copy token")
+                : tr("复制密码", "Copy password")}
           </Button>
         </div>
         {copy === "manual" && (
           <small role="alert" className="bad">
-            剪贴板不可用，请先显示凭据，再手动复制。
+            {tr(
+              "剪贴板不可用，请先显示凭据，再手动复制。",
+              "Clipboard unavailable. Reveal the credentials and copy them manually.",
+            )}
           </small>
         )}
         {warning && (
           <p className="warn" role="alert">
-            关闭后无法再次查看，遗失需重新签发。
+            {tr(
+              "关闭后无法再次查看，遗失需重新签发。",
+              "Credentials cannot be viewed after closing. Reissue them if lost.",
+            )}
           </p>
         )}
         <div className="row between wrap">
@@ -105,10 +120,10 @@ export function Credential({ result, close }: { result: Reply; close: () => void
               })
             }
           >
-            下载私密凭据
+            {tr("下载私密凭据", "Download credentials")}
           </Button>
           <Button variant="primary" icon={<Check />} onClick={close}>
-            我已保存
+            {tr("我已保存", "I’ve saved them")}
           </Button>
         </div>
       </div>
@@ -116,7 +131,6 @@ export function Credential({ result, close }: { result: Reply; close: () => void
   )
 }
 
-const names: Record<string, string> = { ...channelNames, "openapi.json": "接口规范" }
 const inbound = ["observation", "ack", "control"]
 export function Directory({ profile: p, capture = false }: { profile: Profile; capture?: boolean }) {
   const http = p.transport === "http"
@@ -136,32 +150,32 @@ export function Directory({ profile: p, capture = false }: { profile: Profile; c
           <div key={k} className="directory-row">
             <div className="row">
               {write ? <ArrowRight /> : <ArrowLeft />}
-              <b>{names[k]}</b>
+              <b>{k === "openapi.json" ? tr("接口规范", "API spec") : channelNames[k]}</b>
               <AntTag theme={locked ? "default" : write ? "blue" : "default"}>
-                {http ? (write ? "POST" : "GET") : write ? "发布" : "订阅"}
+                {http ? (write ? "POST" : "GET") : write ? tr("发布", "Publish") : tr("订阅", "Subscribe")}
               </AntTag>
             </div>
             <Topic value={(http ? location : "") + links[k]} />
             <small>
               {locked
                 ? capture
-                  ? "仅采集 · 停用"
-                  : "只读 · 停用"
+                  ? tr("仅采集 · 停用", "Capture only · Disabled")
+                  : tr("只读 · 停用", "Read-only · Disabled")
                 : http
                   ? k === "observation"
                     ? capture
-                      ? "接收状态"
-                      : "同步响应"
+                      ? tr("接收状态", "Capture status")
+                      : tr("同步响应", "Synchronous response")
                     : k === "control"
-                      ? "仅暂停"
+                      ? tr("仅暂停", "Pause only")
                       : k === "status"
-                        ? "会话状态"
+                        ? tr("会话状态", "Session status")
                         : k === "ack"
-                          ? "执行回执"
+                          ? tr("执行回执", "Execution ack")
                           : "OpenAPI"
                   : k === "status"
-                    ? "QoS 1 · 保留"
-                    : "QoS 1 · 不保留"}
+                    ? tr("QoS 1 · 保留", "QoS 1 · Retained")
+                    : tr("QoS 1 · 不保留", "QoS 1 · Not retained")}
             </small>
           </div>
         )
@@ -180,7 +194,13 @@ function Examples({ setup, capture }: { setup: Setup; capture: boolean }) {
     "control",
   ]
   const names = topics.map((k) =>
-    k === "" ? "首次接入" : k === "ack" ? "执行回执" : k === "observation" ? "观测输入" : "远程暂停",
+    k === ""
+      ? tr("首次接入", "First connection")
+      : k === "ack"
+        ? tr("执行回执", "Execution ack")
+        : k === "observation"
+          ? tr("观测输入", "Observations")
+          : tr("远程暂停", "Remote pause"),
   )
   const p = setup.profile
   const loc = baseAddress(initial(p))
@@ -215,10 +235,10 @@ function Examples({ setup, capture }: { setup: Setup; capture: boolean }) {
   return (
     <Panel>
       <div className="row between wrap">
-        <h2>接入示例</h2>
+        <h2>{tr("接入示例", "Client examples")}</h2>
         <div className="row wrap">
-          <Choice label="示例类型" options={names} index={index} onChange={change} />
-          <CopyButton value={text} label="复制示例" />
+          <Choice label={tr("示例类型", "Example type")} options={names} index={index} onChange={change} />
+          <CopyButton value={text} label={tr("复制示例", "Copy example")} />
         </div>
       </div>
       <pre className="wire-example">{text}</pre>
@@ -239,7 +259,7 @@ export function Handoff({
 }) {
   const state = feed.info!.launcher!
   const [setup, got] = useState<Setup>()
-  const [error, fail] = useState("")
+  const [error, fail] = useState<"changed" | "unavailable" | "">("")
   const [tries, retry] = useState(0)
   const [issue, problem] = useState("")
   const [csvIssue, setCsvIssue] = useState("")
@@ -253,11 +273,11 @@ export function Handoff({
   const readOnly = p.delivery === "observe" || p.origin === "replay"
   const name = p.site + "-" + p.unit
   const [format, select] = useState(0)
-  const documents = ["接入资料", http ? "OpenAPI" : "AsyncAPI"]
+  const documents = [tr("接入资料", "Connection package"), http ? "OpenAPI" : "AsyncAPI"]
   const attachment = format ? setup?.spec : setup
   const suffix = (format ? " " : "") + documents[format]
   const json = useMemo(() => (attachment ? JSON.stringify(attachment, null, 2) + "\n" : ""), [attachment])
-  const points = useMemo(() => pointJSON(initial(p)), [p])
+  const points = useMemo(() => pointJSON(initial(p, state.scaleOverrides)), [p, state.scaleOverrides])
   const [saving, save] = useState(false)
   const load = feed.contract
   useEffect(() => {
@@ -268,42 +288,42 @@ export function Handoff({
       .then((v) => {
         if (stale) return
         if (v.profile.id === p.id) got(v)
-        else fail("接口配置已变化，请重新读取接入资料。")
+        else fail("changed")
       })
       .catch(() => {
-        if (!stale) fail("暂时无法读取接入资料。请检查服务和公钥证书。")
+        if (!stale) fail("unavailable")
       })
     return () => {
       stale = true
     }
   }, [p.id, tries, load])
   const status = feed.error
-    ? "状态未知"
+    ? tr("状态未知", "Status unknown")
     : job.phase === "failed"
-      ? "启动失败"
+      ? tr("启动失败", "Start failed")
       : job.phase === "loading" || job.phase === "starting"
-        ? "正在启动"
+        ? tr("正在启动", "Starting")
         : job.phase === "stopping"
-          ? "正在关闭"
+          ? tr("正在关闭", "Shutting down")
           : !active
-            ? "尚未启动"
+            ? tr("尚未启动", "Not started")
             : !link?.online
-              ? "连接中"
+              ? tr("连接中", "Connecting")
               : stale
                 ? p.origin === "replay"
-                  ? "等待回放输入"
-                  : "输入已过期"
+                  ? tr("等待回放输入", "Waiting for replay data")
+                  : tr("输入已过期", "Input expired")
                 : !job.steps
-                  ? "等待首拍"
+                  ? tr("等待首拍", "Waiting for first sample")
                   : capture
-                    ? "采集中"
-                    : "已接入"
+                    ? tr("采集中", "Capturing")
+                    : tr("已接入", "Connected")
   return (
     <>
       <header className="row between wrap">
         <div className="identity">
           <div className="row wrap">
-            <h1>模型接口</h1>
+            <h1>{tr("模型接口", "Model interface")}</h1>
             <AntTag
               theme={
                 feed.error || job.phase === "failed"
@@ -329,12 +349,12 @@ export function Handoff({
             <i />
             <span>
               {p.origin === "replay"
-                ? "本机历史回放"
+                ? tr("本机历史回放", "Local replay")
                 : p.managed
                   ? http
-                    ? "Scope HTTP 服务"
-                    : "Scope 托管 MQTT"
-                  : "外部 MQTT Broker"}
+                    ? tr("Scope HTTP 服务", "Scope HTTP service")
+                    : tr("Scope 托管 MQTT", "Scope-managed MQTT")
+                  : tr("外部 MQTT Broker", "External MQTT broker")}
             </span>
             <i />
             <span>{p.period_ms} ms</span>
@@ -349,43 +369,56 @@ export function Handoff({
             <>
               {p.environment !== "bench" && (
                 <Button variant="outline" icon={<Settings2 />} onClick={() => edit(false)}>
-                  编辑接口
+                  {tr("编辑接口", "Edit interface")}
                 </Button>
               )}
               <Button variant="outline" icon={<Plus />} onClick={() => edit(true)}>
-                新建接口
+                {tr("新建接口", "New interface")}
               </Button>
             </>
           )}
           <Button icon={active ? <ArrowLeft /> : <Play />} onClick={back}>
-            {active ? "查看运行" : "现场运行"}
+            {active ? tr("查看运行", "View operations") : tr("现场运行", "Operations")}
           </Button>
         </div>
       </header>
       {error && (
         <div className="row">
           <p role="alert" className="bad">
-            {error}
+            {error === "changed"
+              ? tr(
+                  "接口配置已变化，请重新读取接入资料。",
+                  "Interface changed. Reload the connection package.",
+                )
+              : tr(
+                  "暂时无法读取接入资料。请检查服务和公钥证书。",
+                  "Could not load the connection package. Check the service and certificate.",
+                )}
           </p>
           <Button variant="outline" onClick={() => retry(tries + 1)}>
-            重试
+            {tr("重试", "Retry")}
           </Button>
         </div>
       )}
       {job.phase === "failed" && (
         <p role="alert" className="bad">
-          {job.error}
+          {serverText(job.error ?? "")}
         </p>
       )}
       <Panel>
         <div className="row between wrap">
-          <h2>接入端收发清单</h2>
+          <h2>{tr("接入端收发清单", http ? "Client endpoints" : "Client topics")}</h2>
           <div className="row wrap">
-            <Choice label="接入资料类型" options={documents} index={format} onChange={select} />
+            <Choice
+              label={tr("接入资料类型", "Document type")}
+              options={documents}
+              index={format}
+              onChange={select}
+            />
             <div className="row">
-              <CopyButton label={"复制" + suffix} value={json} />
+              <CopyButton label={tr("复制" + suffix, "Copy " + documents[format])} value={json} />
               <Tool
-                label={"下载" + suffix}
+                label={tr("下载" + suffix, "Download " + documents[format])}
                 disabled={!attachment}
                 onClick={() =>
                   jsonFile(
@@ -401,24 +434,30 @@ export function Handoff({
         </div>
         {issue && (
           <p role="alert" className="bad">
-            {issue}
+            {serverText(issue)}
           </p>
         )}
         <div className="row wrap">
           <Topic value={loc} />
-          <AntTag theme="default">{p.broker.tls ? "TLS" : "仅本机"}</AntTag>
-          {p.environment === "bench" && <AntTag theme="warning">本机联调</AntTag>}
-          {!link?.online && <AntTag theme="default">{readOnly ? "只读接入" : "允许下发"}</AntTag>}
+          <AntTag theme="default">{p.broker.tls ? "TLS" : tr("仅本机", "Local only")}</AntTag>
+          {p.environment === "bench" && <AntTag theme="warning">{tr("本机联调", "Local test")}</AntTag>}
+          {!link?.online && (
+            <AntTag theme="default">
+              {readOnly ? tr("只读接入", "Read-only") : tr("允许下发", "Commands permitted")}
+            </AntTag>
+          )}
           {link?.online && !feed.error && (
             <AntTag theme={link?.armed ? "warning" : "default"}>
               {capture
-                ? "仅采集"
+                ? tr("仅采集", "Capture only")
                 : link.shadow && !readOnly
-                  ? "影子模式"
+                  ? tr("影子模式", "Shadow mode")
                   : outputStatus(link, readOnly, p.origin === "replay")}
             </AntTag>
           )}
-          {link?.online && !feed.error && <span>已接收 {job.steps} 拍</span>}
+          {link?.online && !feed.error && (
+            <span>{tr("已接收 " + job.steps + " 拍", "Steps received · " + job.steps)}</span>
+          )}
         </div>
         {link?.reason &&
           reasons[link.reason] &&
@@ -427,11 +466,17 @@ export function Handoff({
           )}
         <Directory profile={p} capture={capture} />
         <div className="row context wrap">
-          <span>输入时效 {p.max_age_ms} ms</span>
+          <span>
+            {tr("输入时效", "Max input age")} {p.max_age_ms} ms
+          </span>
           {!capture && p.delivery !== "observe" && (
             <>
-              <span>指令有效期 {p.command_ttl_ms} ms</span>
-              <span>回执时限 {p.ack_timeout_ms} ms</span>
+              <span>
+                {tr("指令有效期", "Command lifetime")} {p.command_ttl_ms} ms
+              </span>
+              <span>
+                {tr("回执时限", "Ack timeout")} {p.ack_timeout_ms} ms
+              </span>
             </>
           )}
         </div>
@@ -440,15 +485,15 @@ export function Handoff({
         <Panel>
           <div className="row between wrap">
             <div className="row wrap">
-              <h2>服务重启后</h2>
+              <h2>{tr("服务重启后", "On service restart")}</h2>
               <AntTag theme="default">
                 {state.bootError
-                  ? "恢复失败"
+                  ? tr("恢复失败", "Restore failed")
                   : !state.automatic
-                    ? "手动启动"
+                    ? tr("手动启动", "Manual start")
                     : capture
-                      ? "自动采集"
-                      : "自动启动 · 影子模式"}
+                      ? tr("自动采集", "Auto-capture")
+                      : tr("自动启动 · 影子模式", "Auto-start · Shadow mode")}
               </AntTag>
             </div>
             <Button
@@ -468,60 +513,64 @@ export function Handoff({
                 }
               }}
             >
-              {state.automatic || state.bootError ? "取消自动启动" : "设为自动启动"}
+              {state.automatic || state.bootError
+                ? tr("取消自动启动", "Disable auto-start")
+                : tr("设为自动启动", "Enable auto-start")}
             </Button>
           </div>
           {state.bootError && (
             <p role="alert" className="bad">
-              {state.bootError}
+              {serverText(state.bootError)}
             </p>
           )}
         </Panel>
       )}
       <Panel>
         <div className="row between wrap">
-          <h2>认证与信任</h2>
+          <h2>{tr("认证与信任", "Authentication and trust")}</h2>
           {setup?.certificate && (
             <Button
               variant="outline"
               icon={<Download />}
               onClick={() => downloadBlob(new Blob([setup.certificate!.pem]), "scope.crt")}
             >
-              服务公钥证书
+              {tr("服务公钥证书", "Server certificate")}
             </Button>
           )}
         </div>
         <div className="row wrap">
-          <span>接入认证</span>
+          <span>{tr("接入认证", "Client authentication")}</span>
           {http ? (
-            <code>Authorization: Bearer &lt;令牌&gt;</code>
+            <code>{tr("Authorization: Bearer <令牌>", "Authorization: Bearer <token>")}</code>
           ) : p.managed ? (
-            <span>账号 dcs · 独立密码 · 单连接</span>
+            <span>{tr("账号 dcs · 独立密码 · 单连接", "User dcs · Separate password · One connection")}</span>
           ) : (
-            <span>独立 Broker 账号与客户端 ID</span>
+            <span>{tr("独立 Broker 账号与客户端 ID", "Separate broker account and client ID")}</span>
           )}
         </div>
         {setup?.certificate && (
           <div className="row wrap">
-            <span>证书 SHA-256</span>
+            <span>{tr("证书 SHA-256", "Certificate SHA-256")}</span>
             <Topic value={setup.certificate.sha256} />
             {setup.certificate.expires_ms && (
               <span
                 className={setup.certificate.expires_ms < Date.now() + 30 * 86400000 ? "warn" : undefined}
               >
-                有效期至 {new Date(setup.certificate.expires_ms).toLocaleString("zh-CN", { hour12: false })}
-                {setup.certificate.expires_ms < Date.now() + 30 * 86400000 && " · 需停机换证"}
+                {tr("有效期至", "Expires")}{" "}
+                {new Date(setup.certificate.expires_ms).toLocaleString(locale(), { hour12: false })}
+                {setup.certificate.expires_ms < Date.now() + 30 * 86400000 &&
+                  tr(" · 需停机换证", " · Stop service to renew")}
               </span>
             )}
           </div>
         )}
         <div className="row wrap">
-          <span>接口 SHA-256</span>
+          <span>{tr("接口 SHA-256", "Interface SHA-256")}</span>
           <Topic value={p.id} />
         </div>
         {p.model && (
           <div className="row wrap">
-            <span>限定模型指纹</span>
+            <span>{tr("限定模型指纹", "Required model fingerprint")}</span>
             <Topic value={p.model} />
           </div>
         )}
@@ -529,12 +578,12 @@ export function Handoff({
       {setup && <Examples key={String(capture)} setup={setup} capture={capture} />}
       <Panel>
         <div className="row between wrap">
-          <h2>点表与配对</h2>
+          <h2>{tr("点表与配对", "Tags and pairing")}</h2>
           <div className="row wrap">
             <div className="row">
-              <CopyButton label="复制点表 JSON" value={points} />
+              <CopyButton label={tr("复制点表 JSON", "Copy tags as JSON")} value={points} />
               <Tool
-                label="下载点表 JSON"
+                label={tr("下载点表 JSON", "Download tags as JSON")}
                 onClick={() =>
                   downloadBlob(new Blob([points], { type: "application/json" }), name + ".points.json")
                 }
@@ -547,32 +596,43 @@ export function Handoff({
               icon={<Download />}
               onClick={() => {
                 try {
-                  saveTable(initial(p))
+                  saveTable(initial(p, state.scaleOverrides))
                   setCsvIssue("")
                 } catch (e) {
                   setCsvIssue((e as Error).message)
                 }
               }}
             >
-              点表 CSV
+              {tr("点表 CSV", "Tags CSV")}
             </Button>
           </div>
         </div>
         {csvIssue && (
           <p role="alert" className="bad">
-            {csvIssue}
+            {serverText(csvIssue)}
           </p>
         )}
         <Grid
-          headers={["CV", "单位", "角色", "下限", "上限", "期望控制精度", "target", "关联 MV"]}
+          headers={[
+            "CV",
+            tr("单位", "Unit"),
+            tr("角色", "Role"),
+            tr("下限", "Min"),
+            tr("上限", "Max"),
+            tr("期望控制精度", "Target accuracy"),
+            "target",
+            tr("关联 MV", "Paired MVs"),
+          ]}
           rows={p.cv.map((r, i) => [
             r.id,
             r.unit,
-            { track: "跟踪", dv: "扰动", zone: "区间" }[r.role],
+            { track: tr("跟踪", "Tracking"), dv: tr("扰动", "Disturbance"), zone: tr("区间", "Range") }[
+              r.role
+            ],
             r.min,
             r.max,
             r.role === "track" ? "±" + (r.tol ?? r.scale) : "—",
-            r.role === "track" ? "每拍目标值" : (r.min + r.max) / 2,
+            r.role === "track" ? tr("每拍目标值", "Target per step") : (r.min + r.max) / 2,
             p.mv
               .filter((_, j) => p.pairing[i][j])
               .map((m) => m.id)
@@ -580,20 +640,27 @@ export function Handoff({
           ])}
         />
         <Grid
-          headers={["MV", "单位", "下限", "上限", "每拍最大变化量", "方向"]}
+          headers={[
+            "MV",
+            tr("单位", "Unit"),
+            tr("下限", "Min"),
+            tr("上限", "Max"),
+            tr("每拍最大变化量", "Max change per step"),
+            tr("方向", "Direction"),
+          ]}
           rows={p.mv.map((r, i) => [
             r.id,
             r.unit,
             r.min,
             r.max,
             r.slew,
-            ["反向", "未知", "正向"][p.gain_sign[i] + 1],
+            [tr("反向", "Negative"), tr("未知", "Unknown"), tr("正向", "Positive")][p.gain_sign[i] + 1],
           ])}
         />
         <details>
-          <summary>高级参数</summary>
+          <summary>{tr("高级参数", "Advanced parameters")}</summary>
           <Grid
-            headers={["CV", "标度", "容差", "优先级"]}
+            headers={["CV", tr("标度", "Scale"), tr("容差", "Tolerance"), tr("优先级", "Priority")]}
             rows={p.cv.map((r) => [r.id, r.scale, r.tol ?? r.scale, r.priority])}
           />
         </details>

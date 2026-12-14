@@ -1,34 +1,43 @@
+import { tr, locale } from "./i18n"
 import { useMemo, type MouseEvent } from "react"
 import { usePlotSize } from "./Chart"
 import { fmt } from "./data"
-import { reading, severity, type Step, type Reading, type Incident } from "./flight"
+import { incidentLabel, reading, severity, type Step, type Reading, type Incident } from "./flight"
 import { labelPositions, palette } from "./series"
 import { Choice } from "./ui"
 
 type Line = { key: keyof Reading; title: string; dash?: string; limit?: boolean }
-const plots: { id: string; title: string; lines: Line[] }[] = [
+const plotDefinitions = (): { id: string; title: string; lines: Line[] }[] => [
   {
     id: "cplot",
-    title: "受控变量",
+    title: tr("受控变量", "Controlled variable"),
     lines: [
-      { key: "cv", title: "测量" },
-      { key: "sp", title: "设定", dash: "6 4" },
-      { key: "lower", title: "下界", limit: true },
-      { key: "upper", title: "上界", limit: true },
+      { key: "cv", title: tr("测量", "Measured") },
+      { key: "sp", title: tr("设定", "SP"), dash: "6 4" },
+      { key: "lower", title: tr("下界", "Low"), limit: true },
+      { key: "upper", title: tr("上界", "High"), limit: true },
     ],
   },
   {
     id: "mplot",
-    title: "操纵变量",
+    title: tr("操纵变量", "Manipulated variable"),
     lines: [
-      { key: "proposed", title: "建议", dash: "6 4" },
-      { key: "sent", title: "发送", dash: "3 5" },
-      { key: "applied", title: "回执" },
-      { key: "observed", title: "位移", dash: "2 6" },
+      { key: "proposed", title: tr("建议", "Proposed"), dash: "6 4" },
+      { key: "sent", title: tr("发送", "Sent"), dash: "3 5" },
+      { key: "applied", title: tr("回执", "Applied") },
+      { key: "observed", title: tr("位移", "Observed"), dash: "2 6" },
     ],
   },
-  { id: "splot", title: "模型预测偏差", lines: [{ key: "surprise", title: "预测偏差" }] },
-  { id: "tplot", title: "推理耗时", lines: [{ key: "ms", title: "主机计时" }] },
+  {
+    id: "splot",
+    title: tr("模型预测偏差", "Model prediction error"),
+    lines: [{ key: "surprise", title: tr("预测偏差", "Prediction error") }],
+  },
+  {
+    id: "tplot",
+    title: tr("推理耗时", "Inference latency"),
+    lines: [{ key: "ms", title: tr("主机计时", "Host time") }],
+  },
 ]
 
 type Channel = { labels: string[]; unit: (n: number) => string; index: number; select: (i: number) => void }
@@ -123,6 +132,8 @@ function geometry(
 
 export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, select }: Props) {
   const { ref, width } = usePlotSize()
+  const language = locale()
+  const plots = useMemo(plotDefinitions, [language])
   const start = rows[first].k,
     span = rows[last].k - start
   const { left, right, charts, x } = useMemo(() => {
@@ -134,8 +145,8 @@ export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, selec
       return { ...chart, bottom }
     })
     const digits = Math.max(5, ...scales.flatMap((chart) => chart?.ticks.map((t) => t.text.length) || []))
-    const left = digits * 8 + 8,
-      right = width - (width > 460 ? 56 : 16)
+    const left = Math.max(digits * 8 + 8, language === "en" ? 58 : 0),
+      right = width - (width > 460 ? (language === "en" ? 100 : 56) : 16)
     const x = (k: number) => left + (right - left) * (span ? (k - start) / span : 0.5)
     const charts = scales.map((chart) => {
       if (!chart) return null
@@ -148,7 +159,7 @@ export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, selec
       return { ...chart, paths, tags }
     })
     return { left, right, charts, x }
-  }, [rows, first, last, cv.index, mv.index, width, start, span])
+  }, [rows, first, last, cv.index, mv.index, width, start, span, language, plots])
   const at = x(rows[cursor].k)
   const ticks = Math.min(
     span,
@@ -172,10 +183,10 @@ export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, selec
         height={24}
         onClick={jump}
         role="img"
-        aria-label="事件分布，点击定位原始步"
+        aria-label={tr("事件分布，点击定位原始步", "Events by step. Click to select a step.")}
       >
         <text x={left - 8} textAnchor="end" y={16}>
-          事件
+          {tr("事件", "Events")}
         </text>
         <rect x={left} y={8} width={right - left} height={8} fill="var(--muted)" />
         {incidents.map((e, i) => {
@@ -199,7 +210,7 @@ export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, selec
               }
             >
               <title>
-                {e.type} · {rows[e.start].k}–{rows[e.end].k}
+                {incidentLabel(e.type)} · {rows[e.start].k}–{rows[e.end].k}
               </title>
             </rect>
           )
@@ -223,7 +234,7 @@ export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, selec
                     index={channel.index}
                     onChange={channel.select}
                   />
-                  <small>{i ? "单步限幅比" : channel.unit(channel.index)}</small>
+                  <small>{i ? tr("单步限幅比", "Move / step limit") : channel.unit(channel.index)}</small>
                 </div>
               ) : (
                 <div className="row">
@@ -246,7 +257,9 @@ export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, selec
               </div>
             </div>
             {!p ? (
-              <p className="absent">所选范围内没有可用的{title}数据</p>
+              <p className="absent">
+                {tr(`所选范围内没有可用的${title}数据`, `${title} · No data in this window`)}
+              </p>
             ) : (
               <svg
                 id={id}
@@ -254,7 +267,7 @@ export function ReportPlot({ rows, first, last, cursor, incidents, cv, mv, selec
                 height={p.bottom + 28}
                 onClick={jump}
                 role="img"
-                aria-label={title + "随原始步的变化"}
+                aria-label={title + tr("随原始步的变化", " by original step")}
               >
                 {p.ticks.map((t, j) => (
                   <g key={j}>

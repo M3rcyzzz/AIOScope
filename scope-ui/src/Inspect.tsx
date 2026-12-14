@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import { useState } from "react"
 import { ChevronRight, Pin, PinOff, Search } from "lucide-react"
 import { Panel, AntTag, Empty, Button, Choice, Input, Grid, Modal, Tool } from "./ui"
@@ -15,6 +16,7 @@ import {
   outside,
   clock,
   elapsed,
+  eventLabel,
   type Frame,
   type Signal,
   type Entry,
@@ -32,7 +34,7 @@ export function TagDetail({ f, frames, jump, id, close }: { id: string; close: (
   return (
     <Modal
       title={s.name}
-      description={id + " · 第 " + f.seq + " 拍 · " + clock(f.ts, true)}
+      description={id + " · " + tr(`第 ${f.seq} 拍`, `Step ${f.seq}`) + " · " + clock(f.ts, true)}
       close={close}
       wide
     >
@@ -48,13 +50,13 @@ export function TagDetail({ f, frames, jump, id, close }: { id: string; close: (
       {"move" in s && k ? (
         <Grid
           headers={[
-            "输入位置",
-            "位置范围",
-            "模型动作 × 单拍限速",
-            "原始建议",
-            "限幅建议",
-            "下一拍输入",
-            "与建议之差",
+            tr("输入位置", "Input position"),
+            tr("位置范围", "Position limits"),
+            tr("模型动作 × 单拍限速", "Model move × step limit"),
+            tr("原始建议", "Raw proposal"),
+            tr("限幅建议", "Limited proposal"),
+            tr("下一拍输入", "Next input"),
+            tr("与建议之差", "Δ from proposal"),
           ]}
           rows={[
             [
@@ -63,7 +65,7 @@ export function TagDetail({ f, frames, jump, id, close }: { id: string; close: (
               delta(s.move, 4) + " × " + fmt(s.slew, 4),
               fmt(k.raw, 4),
               <b className={!k.valid ? "bad" : k.limited ? "warn" : ""}>
-                {k.valid ? fmt(k.value, 4) : "动作无效"}
+                {k.valid ? fmt(k.value, 4) : tr("动作无效", "Invalid move")}
               </b>,
               fmt(subsequent, 4),
               subsequent != null && k.value != null ? delta(subsequent - k.value, 4) : "—",
@@ -73,7 +75,15 @@ export function TagDetail({ f, frames, jump, id, close }: { id: string; close: (
       ) : (
         "role" in s && (
           <Grid
-            headers={["读数", "类型", "目标", "范围", "标度 / 容差", "数据年龄", "优先级"]}
+            headers={[
+              tr("读数", "Reading"),
+              tr("类型", "Type"),
+              tr("目标", "Setpoint"),
+              tr("范围", "Range"),
+              tr("标度 / 容差", "Scale / tolerance"),
+              tr("数据年龄", "Age"),
+              tr("优先级", "Priority"),
+            ]}
             rows={[
               [
                 <b className={outside(s) || s.value == null ? "bad" : ""}>
@@ -91,8 +101,11 @@ export function TagDetail({ f, frames, jump, id, close }: { id: string; close: (
         )
       )}
       <div className="row wrap">
-        <b>配置配对</b>
-        <span>{paired.map((pid) => signal(f, pid)?.name || pid).join("、") || "未指定"}</span>
+        <b>{tr("配置配对", "Configured pairs")}</b>
+        <span>
+          {paired.map((pid) => signal(f, pid)?.name || pid).join(tr("、", ", ")) ||
+            tr("未指定", "Unspecified")}
+        </span>
       </div>
     </Modal>
   )
@@ -122,7 +135,10 @@ export function Variables({
   )
   const pick = (s: Signal) => (
     <div className="row">
-      <Tool label={(pins.includes(s.id) ? "取消置顶 " : "置顶 ") + s.id} onClick={() => pin(s.id)}>
+      <Tool
+        label={(pins.includes(s.id) ? tr("取消置顶 ", "Unpin ") : tr("置顶 ", "Pin ")) + s.id}
+        onClick={() => pin(s.id)}
+      >
         {pins.includes(s.id) ? <PinOff /> : <Pin />}
       </Tool>
       {s.id}
@@ -131,21 +147,30 @@ export function Variables({
   return (
     <div className="stack">
       <div className="field">
-        <label htmlFor="variable-query">查找变量</label>
+        <label htmlFor="variable-query">{tr("查找变量", "Find variable")}</label>
         <Input
           id="variable-query"
           icon={<Search size={16} />}
           wrapClassName="w-72 min-w-0"
           value={q}
           onChange={(e) => search(e.target.value)}
-          placeholder="搜索位号或名称"
+          placeholder={tr("搜索位号或名称", "Search by tag or name")}
         />
       </div>
       {!!cv.length && (
         <Panel>
-          <h2>观测输入</h2>
+          <h2>{tr("观测输入", "Inputs")}</h2>
           <Grid
-            headers={["位号", "名称", "类型", "读数", "目标", "上下限", "数据年龄", "最近 60 拍"]}
+            headers={[
+              tr("位号", "Tag"),
+              tr("名称", "Name"),
+              tr("类型", "Type"),
+              tr("读数", "Reading"),
+              tr("目标", "Setpoint"),
+              tr("上下限", "Limits"),
+              tr("数据年龄", "Age"),
+              tr("最近 60 拍", "Last 60 steps"),
+            ]}
             rows={cv.map((c) => [
               pick(c),
               link(c),
@@ -163,17 +188,17 @@ export function Variables({
       )}
       {!!mv.length && (
         <Panel>
-          <h2>模型输出</h2>
+          <h2>{tr("模型输出", "Model outputs")}</h2>
           <Grid
             headers={[
-              "位号",
-              "名称",
-              "当前位置",
-              "归一化动作",
-              "单拍限速",
-              "原始建议",
-              "限幅建议",
-              "配置配对",
+              tr("位号", "Tag"),
+              tr("名称", "Name"),
+              tr("当前位置", "Current position"),
+              tr("归一化动作", "Normalized move"),
+              tr("单拍限速", "Step limit"),
+              tr("原始建议", "Raw proposal"),
+              tr("限幅建议", "Limited proposal"),
+              tr("配置配对", "Configured pairs"),
             ]}
             rows={mv.map((m) => {
               const k = candidate(m)
@@ -187,7 +212,7 @@ export function Variables({
                 fmt(m.slew, 3),
                 fmt(k.raw, 3),
                 <b className={!k.valid ? "bad" : k.limited ? "warn" : ""}>
-                  {k.valid ? fmt(k.value, 3) : "无效"}
+                  {k.valid ? fmt(k.value, 3) : tr("无效", "Invalid")}
                 </b>,
                 m.pairs.join(", ") || "—",
               ]
@@ -196,9 +221,9 @@ export function Variables({
         </Panel>
       )}
       {!cv.length && !mv.length && (
-        <Empty title="没有匹配的变量">
+        <Empty title={tr("没有匹配的变量", "No matching variables")}>
           <Button variant="outline" onClick={() => search("")}>
-            清除筛选
+            {tr("清除筛选", "Clear filters")}
           </Button>
         </Empty>
       )}
@@ -232,10 +257,10 @@ export function Log({ list, go }: { list: Entry[]; go: (e: Entry) => void }) {
   return (
     <Panel>
       <div className="row between wrap">
-        <h2>事件记录</h2>
+        <h2>{tr("事件记录", "Event log")}</h2>
         <Choice
-          label="事件筛选"
-          options={choices.map((c) => c.group + " " + c.count)}
+          label={tr("事件筛选", "Filter events")}
+          options={choices.map((c) => eventLabel(c.group) + " " + c.count)}
           index={groups.indexOf(filter)}
           onChange={(i) => {
             set(groups[i])
@@ -243,7 +268,7 @@ export function Log({ list, go }: { list: Entry[]; go: (e: Entry) => void }) {
           }}
           renderOption={(i) => (
             <>
-              <AntTag theme={choices[i].theme}>{choices[i].group}</AntTag>
+              <AntTag theme={choices[i].theme}>{eventLabel(choices[i].group)}</AntTag>
               {choices[i].count}
             </>
           )}
@@ -253,12 +278,13 @@ export function Log({ list, go }: { list: Entry[]; go: (e: Entry) => void }) {
         {items.slice(0, limit).map((e, i) => (
           <Button key={i} variant="ghost" className="event" onClick={() => go(e)}>
             <span>
-              <AntTag theme={theme[e.level]}>{e.kind}</AntTag>
+              <AntTag theme={theme[e.level]}>{eventLabel(e.kind)}</AntTag>
             </span>
             <span>
               {e.text}
               <small>
-                第 {e.seq} 拍{e.id ? " · " + e.id : ""}
+                {tr(`第 ${e.seq} 拍`, `Step ${e.seq}`)}
+                {e.id ? " · " + e.id : ""}
               </small>
             </span>
             <small title={clock(e.ts, true)}>{clock(e.ts)}</small>
@@ -268,14 +294,20 @@ export function Log({ list, go }: { list: Entry[]; go: (e: Entry) => void }) {
       </div>
       {items.length > limit && (
         <Button variant="outline" onClick={() => more(limit + 80)}>
-          显示更多
+          {tr("显示更多", "Show more")}
         </Button>
       )}
       {!items.length && (
-        <Empty title={filter === "全部" ? "当前窗口暂无事件" : "暂无匹配事件"}>
+        <Empty
+          title={
+            filter === "全部"
+              ? tr("当前窗口暂无事件", "No events in this window")
+              : tr("暂无匹配事件", "No matching events")
+          }
+        >
           {filter !== "全部" && (
             <Button variant="outline" onClick={() => set("全部")}>
-              清除筛选
+              {tr("清除筛选", "Clear filters")}
             </Button>
           )}
         </Empty>
@@ -302,34 +334,51 @@ export function Health({
   return (
     <div className="stack">
       <Panel>
-        <h2>运行信息</h2>
+        <h2>{tr("运行信息", "Run details")}</h2>
         <dl className="details-list">
           {[
             [
-              "数据来源",
+              tr("数据来源", "Data source"),
               isHistorical(f.trace?.context.phase)
-                ? "历史数据回放 · 仅观察"
+                ? tr("历史数据回放 · 仅观察", "Historical replay · Read-only")
                 : replay
-                  ? "本地导出记录 · 离线回放"
+                  ? tr("本地导出记录 · 离线回放", "Local export · Offline replay")
                   : demo
                     ? f.trace
-                      ? "Hflash 反应器仿真 · 随机初始化 M3 · 仿真回执"
-                      : "Hflash 四水箱仿真 · AIO1 实权重 · 单线程 CPU 离线录制"
+                      ? tr(
+                          "Hflash 反应器仿真 · 随机初始化 M3 · 仿真回执",
+                          "Hflash reactor simulation · Randomly initialized M3 · Simulated feedback",
+                        )
+                      : tr(
+                          "Hflash 四水箱仿真 · AIO1 实权重 · 单线程 CPU 离线录制",
+                          "Hflash four-tank simulation · Real AIO1 weights · Offline recording on a single CPU thread",
+                        )
                     : f.trace
-                      ? "本机推理进程 · Flight 日志"
-                      : "本机推理进程 · Unix 数据报",
+                      ? tr("本机推理进程 · Flight 日志", "Local inference · Flight log")
+                      : tr("本机推理进程 · Unix 数据报", "Local inference · Unix datagrams"),
             ],
-            ["实例", f.instance],
-            ["运行 ID", f.run],
-            ["模型", f.model],
-            ["版本", f.version || "未提供"],
-            ["数据坐标", f.units === "normalized" ? "无量纲 · 目标偏差 / 位置 [−1, 1]" : "工程值"],
-            ["决策步长", elapsed(f.dt)],
-            ["预计发送周期", elapsed(f.period)],
-            ["缓存时段", clock(frames[0].ts, true) + " 至 " + clock(frames.at(-1)!.ts, true)],
-            ["缓存拍数", frames.length],
-            ["窗口内缺帧", gaps],
-            ["服务启动后拒收", rejected + " 包（全部实例）"],
+            [tr("实例", "Instance"), f.instance],
+            [tr("运行 ID", "Run ID"), f.run],
+            [tr("模型", "Model"), f.model],
+            [tr("版本", "Version"), f.version || tr("未提供", "Not provided")],
+            [
+              tr("数据坐标", "Units"),
+              f.units === "normalized"
+                ? tr("无量纲 · 目标偏差 / 位置 [−1, 1]", "Normalized · Setpoint error / position [−1, 1]")
+                : tr("工程值", "Engineering units"),
+            ],
+            [tr("决策步长", "Decision interval"), elapsed(f.dt)],
+            [tr("预计发送周期", "Expected send interval"), elapsed(f.period)],
+            [
+              tr("缓存时段", "Buffered window"),
+              clock(frames[0].ts, true) + tr(" 至 ", " to ") + clock(frames.at(-1)!.ts, true),
+            ],
+            [tr("缓存拍数", "Buffered steps"), frames.length],
+            [tr("窗口内缺帧", "Missing steps"), gaps],
+            [
+              tr("服务启动后拒收", "Rejected since startup"),
+              rejected + tr(" 包（全部实例）", " packets (all instances)"),
+            ],
           ].map(([k, v]) => (
             <div key={k}>
               <dt>{k}</dt>
@@ -339,13 +388,13 @@ export function Health({
         </dl>
       </Panel>
       <Panel>
-        <h2>主机推理调用耗时</h2>
+        <h2>{tr("主机推理调用耗时", "Host inference latency")}</h2>
         <div className="row wrap timing">
           <Spark frames={frames.slice(-120)} timing />
           {[0.5, 0.95, 1].map((p) => (
             <span key={p}>
-              {p === 1 ? "最大" : "P" + 100 * p} <b>{fmt(latency[Math.ceil(latency.length * p) - 1], 1)}</b>{" "}
-              ms
+              {p === 1 ? tr("最大", "Max") : "P" + 100 * p}{" "}
+              <b>{fmt(latency[Math.ceil(latency.length * p) - 1], 1)}</b> ms
             </span>
           ))}
         </div>

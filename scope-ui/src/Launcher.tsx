@@ -1,3 +1,4 @@
+import { tr, serverText, locale } from "./i18n"
 import { useRef, useState } from "react"
 import { Alert } from "@tier0/ui/alert"
 import {
@@ -28,17 +29,48 @@ type Model = {
   source: "import" | "disk"
 }
 const phases = {
-  idle: "未加载",
-  loading: "正在加载",
-  ready: "已就绪",
-  starting: "正在启动",
-  running: "运行中",
-  stopping: "正在停止",
-  stopped: "已卸载",
-  finished: "运行结束",
-  failed: "运行失败",
+  get idle() {
+    return tr("未加载", "Not loaded")
+  },
+  get loading() {
+    return tr("正在加载", "Loading")
+  },
+  get ready() {
+    return tr("已就绪", "Ready")
+  },
+  get starting() {
+    return tr("正在启动", "Starting")
+  },
+  get running() {
+    return tr("运行中", "Running")
+  },
+  get stopping() {
+    return tr("正在停止", "Stopping")
+  },
+  get stopped() {
+    return tr("已卸载", "Unloaded")
+  },
+  get finished() {
+    return tr("运行结束", "Finished")
+  },
+  get failed() {
+    return tr("运行失败", "Run failed")
+  },
 }
-const stages = { verify: "校验权重文件", weights: "匹配模型参数", warmup: "预热推理", loaded: "预热完成" }
+const stages = {
+  get verify() {
+    return tr("校验权重文件", "Verifying weights")
+  },
+  get weights() {
+    return tr("匹配模型参数", "Matching model parameters")
+  },
+  get warmup() {
+    return tr("预热推理", "Warming up")
+  },
+  get loaded() {
+    return tr("预热完成", "Warm-up complete")
+  },
+}
 type Job = {
   phase: keyof typeof phases
   stage?: keyof typeof stages
@@ -99,6 +131,7 @@ export type LaunchState = {
   }[]
   site?: Profile
   siteError: string
+  scaleOverrides?: string[]
   siteEditable: boolean
   automatic?: boolean
   bootError?: string
@@ -113,44 +146,103 @@ export type LaunchState = {
   missing: string[]
 }
 const actionNames: Record<string, string> = {
-  autostart_on: "已固定自动启动配置",
-  autostart_off: "已取消自动启动",
-  autostart_restored: "已恢复服务，仅观察",
-  autostart_failed: "自动启动被阻止",
-  profile_saved: "已保存接口配置",
-  model_imported: "已导入权重",
-  acquire_requested: "请求启动采集",
-  load_requested: "请求加载模型",
-  start_requested: "请求启动服务",
-  stop_requested: "请求停止",
-  enable_requested: "请求启用下发",
-  pause_requested: "请求暂停下发",
-  target_local: "调整 SP",
-  target_follow: "恢复跟随",
-  shadow_on: "影子模式已开启",
-  shadow_off: "影子模式已关闭",
-  shadow_off_requested: "正在关闭影子模式",
-  ready: "模型已预热",
-  running: "服务已启动",
-  connected: "MQTT 已连接",
-  disconnected: "MQTT 已断开",
-  enabled: "已启用下发",
-  paused: "已暂停下发",
-  stopped: "已停止",
-  failed: "运行失败",
-  finished: "已结束",
+  get autostart_on() {
+    return tr("已固定自动启动配置", "Auto-start saved")
+  },
+  get autostart_off() {
+    return tr("已取消自动启动", "Auto-start disabled")
+  },
+  get autostart_restored() {
+    return tr("已恢复服务，仅观察", "Service restored in observe-only mode")
+  },
+  get autostart_failed() {
+    return tr("自动启动被阻止", "Auto-start blocked")
+  },
+  get profile_saved() {
+    return tr("已保存接口配置", "Interface saved")
+  },
+  get model_imported() {
+    return tr("已导入权重", "Weights imported")
+  },
+  get acquire_requested() {
+    return tr("请求启动采集", "Data capture requested")
+  },
+  get load_requested() {
+    return tr("请求加载模型", "Model load requested")
+  },
+  get start_requested() {
+    return tr("请求启动服务", "Service start requested")
+  },
+  get stop_requested() {
+    return tr("请求停止", "Stop requested")
+  },
+  get enable_requested() {
+    return tr("请求启用下发", "Command enable requested")
+  },
+  get pause_requested() {
+    return tr("请求暂停下发", "Command pause requested")
+  },
+  get target_local() {
+    return tr("调整 SP", "Setpoint changed")
+  },
+  get target_follow() {
+    return tr("恢复跟随", "Following client SP")
+  },
+  get shadow_on() {
+    return tr("影子模式已开启", "Shadow mode enabled")
+  },
+  get shadow_off() {
+    return tr("影子模式已关闭", "Shadow mode disabled")
+  },
+  get shadow_off_requested() {
+    return tr("正在关闭影子模式", "Disabling shadow mode")
+  },
+  get ready() {
+    return tr("模型已预热", "Model warmed up")
+  },
+  get running() {
+    return tr("服务已启动", "Service started")
+  },
+  get connected() {
+    return tr("MQTT 已连接", "MQTT connected")
+  },
+  get disconnected() {
+    return tr("MQTT 已断开", "MQTT disconnected")
+  },
+  get enabled() {
+    return tr("已启用下发", "Commands enabled")
+  },
+  get paused() {
+    return tr("已暂停下发", "Commands paused")
+  },
+  get stopped() {
+    return tr("已停止", "Stopped")
+  },
+  get failed() {
+    return tr("运行失败", "Run failed")
+  },
+  get finished() {
+    return tr("已结束", "Ended")
+  },
 }
 const sizeText = (n: number) =>
   n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(2) + " GiB" : (n / 1024 ** 2).toFixed(1) + " MiB"
 const when = (s: number) =>
-  new Date(s * 1000).toLocaleString("zh-CN", {
+  new Date(s * 1000).toLocaleString(locale(), {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
   })
-const origin = { disk: "服务器目录", import: "本机模型库" }
+const origin = {
+  get disk() {
+    return tr("服务器目录", "Server folder")
+  },
+  get import() {
+    return tr("本机模型库", "Local library")
+  },
+}
 const active = (job: Job) => ["loading", "ready", "starting", "running", "stopping"].includes(job.phase)
 type View = (id: string) => void
 
@@ -163,7 +255,7 @@ function CopyText({ value, label }: { value: string; label: string }) {
         {value}
       </code>
       <Tool
-        label={copied ? "已复制" : label}
+        label={copied ? tr("已复制", "Copied") : label}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(value)
@@ -204,36 +296,38 @@ function Details({
   const compact = running && field && !state.monitor
   const properties = job.fingerprint && !state.monitor && (
     <dl className="launch-properties">
-      <dt>运行环境</dt>
+      <dt>{tr("运行环境", "Runtime")}</dt>
       <dd>
-        {job.device?.toUpperCase()} · PyTorch {job.torch} · {live ? "进程" : "原进程"} {job.pid}
+        {job.device?.toUpperCase()} · PyTorch {job.torch} ·{" "}
+        {live ? tr("进程", "PID") : tr("原进程", "Previous PID")} {job.pid}
       </dd>
-      <dt>网络结构</dt>
+      <dt>{tr("网络结构", "Architecture")}</dt>
       <dd>
-        {job.architecture === "aio_m2_omniplan" ? "M2 OmniPlan" : "M3"} · {job.layers} 层 · 隐藏维度{" "}
-        {job.width} · {job.weights}
+        {job.architecture === "aio_m2_omniplan" ? "M2 OmniPlan" : "M3"} · {job.layers}{" "}
+        {tr("层 · 隐藏维度", "layers · hidden size")} {job.width} · {job.weights}
       </dd>
       {compact && (
         <>
-          <dt>模型参数</dt>
+          <dt>{tr("模型参数", "Parameters")}</dt>
           <dd>{job.parameters?.toLocaleString("en-US") ?? "—"}</dd>
-          <dt>预热耗时</dt>
+          <dt>{tr("预热耗时", "Warm-up time")}</dt>
           <dd>{job.warmupMs == null ? "—" : job.warmupMs + " ms"}</dd>
-          <dt>记录事件</dt>
+          <dt>{tr("记录事件", "Events")}</dt>
           <dd>
-            已确认 {stats?.acked ?? 0} · 待写入 {stats?.queued ?? 0} · 丢失 {stats?.dropped ?? 0}
+            {tr("已确认", "Confirmed")} {stats?.acked ?? 0} {tr("· 待写入", "· Queued")} {stats?.queued ?? 0}{" "}
+            {tr("· 丢失", "· Lost")} {stats?.dropped ?? 0}
           </dd>
         </>
       )}
-      <dt>模型指纹</dt>
+      <dt>{tr("模型指纹", "Model fingerprint")}</dt>
       <dd>
-        <CopyText value={job.fingerprint} label="复制模型指纹" />
+        <CopyText value={job.fingerprint} label={tr("复制模型指纹", "Copy model fingerprint")} />
       </dd>
       {job.sha256 && (
         <>
-          <dt>文件 SHA-256</dt>
+          <dt>{tr("文件 SHA-256", "File SHA-256")}</dt>
           <dd>
-            <CopyText value={job.sha256} label="复制文件摘要" />
+            <CopyText value={job.sha256} label={tr("复制文件摘要", "Copy file hash")} />
           </dd>
         </>
       )}
@@ -243,12 +337,12 @@ function Details({
     <>
       {job.error && (
         <p className="bad" role="alert">
-          {job.error}
+          {serverText(job.error)}
         </p>
       )}
       {issue && (
         <p className="warn" role="alert">
-          本次记录可能不完整。
+          {tr("本次记录可能不完整。", "This recording may be incomplete.")}
         </p>
       )}
     </>
@@ -259,9 +353,10 @@ function Details({
         {warnings}
         <details className="workspace-fold launch-details">
           <summary>
-            模型与进程信息{" "}
+            {tr("模型与进程信息", "Model and process")}{" "}
             <small>
-              {job.device?.toUpperCase()} · {job.weights === "policy_ema" ? "EMA 权重" : "主权重"}
+              {job.device?.toUpperCase()} ·{" "}
+              {job.weights === "policy_ema" ? tr("EMA 权重", "EMA weights") : tr("主权重", "Primary weights")}
             </small>
           </summary>
           {properties}
@@ -272,7 +367,7 @@ function Details({
     <Panel className="launch-details">
       <div className="row between wrap">
         <div className="row wrap">
-          <h2>{live ? "当前实例" : "上次启动"}</h2>
+          <h2>{live ? tr("当前实例", "Current instance") : tr("上次启动", "Last run")}</h2>
           {!live && (
             <span className="launch-name" title={job.model.name}>
               {job.model.name}
@@ -281,56 +376,66 @@ function Details({
         </div>
         {field && !live && job.mqtt?.log && job.episode && (
           <small>
-            已下发 {job.mqtt.published} · 已确认执行 {job.mqtt.applied}
+            {tr("已下发", "Sent")} {job.mqtt.published} {tr("· 已确认执行", "· Confirmed")} {job.mqtt.applied}
           </small>
         )}
         <div className="row wrap">
           {journal}
           {!live && run && run.seq > 0 && (
             <Button variant="outline" icon={<ArrowRight />} onClick={() => view(run.run)}>
-              查看推理监控
+              {tr("查看推理监控", "Open monitor")}
             </Button>
           )}
         </div>
       </div>
       <div className="row context wrap">
-        <span>{field ? (job.mode === "http" ? "HTTP 推理服务" : "MQTT 推理服务") : "本机推理服务"}</span>
+        <span>
+          {field
+            ? job.mode === "http"
+              ? tr("HTTP 推理服务", "HTTP inference")
+              : tr("MQTT 推理服务", "MQTT inference")
+            : tr("本机推理服务", "Local inference")}
+        </span>
         <i />
         <span>{job.device?.toUpperCase()}</span>
         <i />
-        <span>{job.weights === "policy_ema" ? "EMA 权重" : "主权重"}</span>
+        <span>
+          {job.weights === "policy_ema" ? tr("EMA 权重", "EMA weights") : tr("主权重", "Primary weights")}
+        </span>
       </div>
       {loading && (
         <div className="row" role="status">
           <LoaderCircle className="animate-spin" />
-          {job.stage ? stages[job.stage] : "初始化模型环境"}
+          {job.stage ? stages[job.stage] : tr("初始化模型环境", "Initializing runtime")}
         </div>
       )}
-      {job.phase === "stopping" && <p role="status">正在写入剩余记录</p>}
+      {job.phase === "stopping" && <p role="status">{tr("正在写入剩余记录", "Saving remaining records")}</p>}
       {warnings}
       {job.fingerprint && (
         <dl className="launch-metrics">
           <div>
-            <dt>模型参数</dt>
+            <dt>{tr("模型参数", "Parameters")}</dt>
             <dd>{job.parameters?.toLocaleString("en-US")}</dd>
           </div>
           <div>
-            <dt>预热耗时</dt>
+            <dt>{tr("预热耗时", "Warm-up time")}</dt>
             <dd>{job.warmupMs == null ? "—" : job.warmupMs + " ms"}</dd>
           </div>
           <div>
-            <dt>本次推理</dt>
+            <dt>{tr("本次推理", "Inference")}</dt>
             <dd>
               {job.steps ?? 0}
-              {service || field ? " 拍" : " / 180 拍"}
+              {service || field
+                ? tr(" 拍", job.steps === 1 ? " step" : " steps")
+                : tr(" / 180 拍", " / 180 steps")}
             </dd>
           </div>
           <div>
-            <dt>已确认事件</dt>
+            <dt>{tr("已确认事件", "Confirmed events")}</dt>
             <dd>{stats?.acked ?? 0}</dd>
           </div>
           <div>
-            <dt>待写入 / 丢失</dt>
+            <dt>{tr("待写入 / 丢失", "Queued / lost")}</dt>
             <dd>
               {stats?.queued ?? 0} / {stats?.dropped ?? 0}
             </dd>
@@ -340,15 +445,24 @@ function Details({
       {service && running && !state.monitor && (
         <div className="launch-endpoint">
           <span>
-            {!job.configured ? "等待本机客户端初始化" : job.steps ? "本机推理接口" : "等待第一拍观测"}
+            {!job.configured
+              ? tr("等待本机客户端初始化", "Waiting for local client")
+              : job.steps
+                ? tr("本机推理接口", "Local endpoint")
+                : tr("等待第一拍观测", "Waiting for first observation")}
           </span>
-          <CopyText value={state.socket} label="复制推理套接字路径" />
+          <CopyText value={state.socket} label={tr("复制推理套接字路径", "Copy socket path")} />
         </div>
       )}
-      {job.rejected ? <p className="warn">本机接口已拒绝 {job.rejected} 个无效或过期请求</p> : null}
+      {job.rejected ? (
+        <p className="warn">
+          {tr("本机接口已拒绝", "Local interface rejected")} {job.rejected}{" "}
+          {tr("个无效或过期请求", "invalid or expired requests")}
+        </p>
+      ) : null}
       {properties && (
         <details>
-          <summary>模型与进程信息</summary>
+          <summary>{tr("模型与进程信息", "Model and process")}</summary>
           {properties}
         </details>
       )}
@@ -401,30 +515,35 @@ export function Launcher({
     (field && (!state.site || state.mqttMissing))
   const jobTitle =
     (acquiring || job.mode === "mqtt" || job.mode === "http") && job.phase === "running" && !job.mqtt?.online
-      ? "等待连接"
+      ? tr("等待连接", "Waiting for connection")
       : job.phase === "running" && job.mqtt?.block === "waiting"
-        ? "等待首拍"
+        ? tr("等待首拍", "Waiting for first sample")
         : job.phase === "running" && job.mqtt?.block === "stale"
           ? state.site?.origin === "replay"
-            ? "等待回放输入"
-            : "采样中断"
+            ? tr("等待回放输入", "Waiting for replay data")
+            : tr("采样中断", "Sampling interrupted")
           : acquiring
             ? job.phase === "running"
-              ? "采集中"
+              ? tr("采集中", "Capturing")
               : job.phase === "loading"
-                ? "正在接入"
-                : "正在停止"
+                ? tr("正在接入", "Connecting")
+                : tr("正在停止", "Stopping")
             : job.mode === "acquire" && job.phase === "stopped"
-              ? "已停止采集"
+              ? tr("已停止采集", "Capture stopped")
               : job.phase === "idle"
-                ? "待启动"
+                ? tr("待启动", "Idle")
                 : phases[job.phase]
 
   function choose(input?: File) {
     if (!input || disabled || !state.importLimit) return
     fail("")
     if (!/\.(pt|pth|ckpt)$/i.test(input.name) || !input.size || input.size > state.importLimit) {
-      fail("请选择不超过 2 GiB 的 M2 / M3 权重文件。较大的文件请放入服务器模型目录。")
+      fail(
+        tr(
+          "请选择不超过 2 GiB 的 M2 / M3 权重文件。较大的文件请放入服务器模型目录。",
+          "Select an M2 or M3 checkpoint up to 2 GiB. Place larger files in the server model folder.",
+        ),
+      )
       return
     }
     setFile(input)
@@ -441,7 +560,11 @@ export function Launcher({
       }
       if (action === "stop") confirmStop(undefined)
     } catch (e) {
-      fail(e instanceof Error ? e.message : "操作失败，请刷新后重试")
+      fail(
+        e instanceof Error
+          ? e.message
+          : tr("操作失败，请刷新后重试", "Action failed. Refresh and try again."),
+      )
     } finally {
       setFile(undefined)
       confirmStop(undefined)
@@ -465,9 +588,9 @@ export function Launcher({
       <header className="row between wrap">
         <div className="identity">
           <div className="row wrap">
-            <h1>{monitor ? "现场监控" : "现场运行"}</h1>
-            {monitor && <AntTag theme="default">只读</AntTag>}
-            {state.automatic && <AntTag theme="default">自动启动</AntTag>}
+            <h1>{monitor ? tr("现场监控", "Live monitor") : tr("现场运行", "Operations")}</h1>
+            {monitor && <AntTag theme="default">{tr("只读", "Read-only")}</AntTag>}
+            {state.automatic && <AntTag theme="default">{tr("自动启动", "Auto-start")}</AntTag>}
             <span role="status" aria-live="polite">
               <AntTag
                 theme={
@@ -486,7 +609,7 @@ export function Launcher({
                           : "default"
                 }
               >
-                {feed.error ? "状态未知" : jobTitle}
+                {feed.error ? tr("状态未知", "Status unknown") : jobTitle}
               </AntTag>
             </span>
           </div>
@@ -494,16 +617,23 @@ export function Launcher({
             <span>{state.site && field ? state.site.site + " / " + state.site.unit : "AIO Scope"}</span>
             <i />
             <span className="launch-name" title={selected?.name}>
-              {acquiring ? "仅采集 · 未加载模型" : selected?.name || (monitor ? "未加载模型" : "未选模型")}
+              {acquiring
+                ? tr("仅采集 · 未加载模型", "Capture only · No model loaded")
+                : selected?.name ||
+                  (monitor ? tr("未加载模型", "No model loaded") : tr("未选模型", "No model selected"))}
             </span>
             <i />
             <span>
-              {info.receiver?.live && !info.receiver.blocked ? "本机记录服务就绪" : "等待本机记录服务"}
+              {info.receiver?.live && !info.receiver.blocked
+                ? tr("本机记录服务就绪", "Recorder ready")
+                : tr("等待本机记录服务", "Waiting for recorder")}
             </span>
             {info.receiver && (
               <>
                 <i />
-                <span>可用空间 {sizeText(info.receiver.free)}</span>
+                <span>
+                  {tr("可用空间", "Free space")} {sizeText(info.receiver.free)}
+                </span>
               </>
             )}
           </div>
@@ -514,7 +644,7 @@ export function Launcher({
               <>
                 {run && run.seq > 0 && (
                   <Button variant="outline" icon={<ArrowRight />} onClick={() => view(run.run)}>
-                    查看推理监控
+                    {tr("查看推理监控", "Open monitor")}
                   </Button>
                 )}
                 <Button
@@ -527,14 +657,14 @@ export function Launcher({
                   }}
                 >
                   {acquiring
-                    ? "停止采集"
+                    ? tr("停止采集", "Stop capture")
                     : job.phase === "ready"
-                      ? "卸载模型"
+                      ? tr("卸载模型", "Unload model")
                       : job.phase === "loading"
-                        ? "取消加载"
+                        ? tr("取消加载", "Cancel loading")
                         : job.phase === "stopping"
-                          ? "停止中"
-                          : "停止并卸载"}
+                          ? tr("停止中", "Stopping")
+                          : tr("停止并卸载", "Stop and unload")}
                 </Button>
                 {job.phase === "ready" && (
                   <Button
@@ -543,7 +673,7 @@ export function Launcher({
                     disabled={unavailable}
                     onClick={() => launch(true)}
                   >
-                    启动服务
+                    {tr("启动服务", "Start service")}
                   </Button>
                 )}
               </>
@@ -555,7 +685,7 @@ export function Launcher({
                   disabled={unavailable}
                   onClick={() => launch(false)}
                 >
-                  仅加载
+                  {tr("仅加载", "Load only")}
                 </Button>
                 <Button
                   icon={<Play />}
@@ -563,7 +693,7 @@ export function Launcher({
                   disabled={unavailable}
                   onClick={() => launch(true)}
                 >
-                  加载并启动
+                  {tr("加载并启动", "Load and start")}
                 </Button>
               </>
             )}
@@ -572,38 +702,46 @@ export function Launcher({
       </header>
       {monitor && !live && (
         <Panel>
-          <h2>{job.phase === "failed" ? "服务异常" : "等待服务启动"}</h2>
+          <h2>
+            {job.phase === "failed"
+              ? tr("服务异常", "Service error")
+              : tr("等待服务启动", "Waiting for service")}
+          </h2>
         </Panel>
       )}
       {(error || trouble || state.missing.length > 0) && (
         <Alert className="alert row border-border rounded-md">
           <CircleAlert />
           <span>
-            {error ||
-              trouble ||
-              "缺少 " + state.missing.join("、") + (state.mqttMissing ? "" : " · 仅支持采集")}
+            {serverText(error || trouble || "") ||
+              tr("缺少 ", "Missing ") +
+                state.missing.join(tr("、", ", ")) +
+                (state.mqttMissing ? "" : tr(" · 仅支持采集", " · Capture only"))}
           </span>
           {error && (
             <Button variant="ghost" onClick={() => fail("")}>
-              知道了
+              {tr("知道了", "Dismiss")}
             </Button>
           )}
         </Alert>
       )}
       {state.bootError && (
         <p role="alert" className="bad">
-          {state.bootError}
+          {serverText(state.bootError)}
         </p>
       )}
       {state.operationError && (
         <p className="bad" role="alert">
-          操作记录写入失败，请检查存储空间和权限。
+          {tr(
+            "操作记录写入失败，请检查存储空间和权限。",
+            "Could not write the activity log. Check storage and permissions.",
+          )}
         </p>
       )}
       {field && (!monitor || live) && <MqttPanel feed={feed} live={live} fail={fail} configure={configure} />}
       {job.mode === "acquire" && !live && job.error && (
         <p className="bad" role="alert">
-          {job.error}
+          {serverText(job.error)}
         </p>
       )}
       {live && <Details job={job} state={state} view={view} run={run} />}
@@ -625,9 +763,13 @@ export function Launcher({
             }}
           >
             <div className="row between wrap">
-              <h2>模型库</h2>
+              <h2>{tr("模型库", "Model library")}</h2>
               <div className="row">
-                <Tool label="刷新模型目录" disabled={!!pending} onClick={() => send("refresh")}>
+                <Tool
+                  label={tr("刷新模型目录", "Refresh model folder")}
+                  disabled={!!pending}
+                  onClick={() => send("refresh")}
+                >
                   <RefreshCw />
                 </Tool>
                 {!!state.importLimit && (
@@ -636,7 +778,7 @@ export function Launcher({
                       hidden
                       ref={picker}
                       type="file"
-                      aria-label="模型权重文件"
+                      aria-label={tr("模型权重文件", "Model weights")}
                       accept=".pt,.pth,.ckpt"
                       onChange={(e) => {
                         choose(e.target.files?.[0])
@@ -649,7 +791,7 @@ export function Launcher({
                       icon={<Upload />}
                       onClick={() => picker.current?.click()}
                     >
-                      {pending === "import" ? "正在导入" : "导入权重"}
+                      {pending === "import" ? tr("正在导入", "Importing") : tr("导入权重", "Import weights")}
                     </Button>
                   </>
                 )}
@@ -658,21 +800,23 @@ export function Launcher({
             {(models.length > 5 || filter) && (
               <Input
                 type="search"
-                aria-label="搜索模型"
-                placeholder="搜索模型名称"
+                aria-label={tr("搜索模型", "Search models")}
+                placeholder={tr("搜索模型名称", "Search by model name")}
                 value={filter}
                 onChange={(e) => search(e.target.value)}
               />
             )}
             {hiddenSelection && (
               <div className="row between">
-                <span role="status">已选模型不在筛选结果中</span>
+                <span role="status">
+                  {tr("已选模型不在筛选结果中", "Selected model is outside this filter")}
+                </span>
                 <Button variant="ghost" onClick={() => search("")}>
-                  清除筛选
+                  {tr("清除筛选", "Clear filter")}
                 </Button>
               </div>
             )}
-            <div className="model-list" role="group" aria-label="选择模型">
+            <div className="model-list" role="group" aria-label={tr("选择模型", "Select model")}>
               {match.map((m) => (
                 <Button
                   key={m.id}
@@ -693,7 +837,7 @@ export function Launcher({
                     <b title={m.name}>{m.name}</b>
                     <small>
                       {origin[m.source]}
-                      {m.size != null ? " · " + sizeText(m.size) : " · 仅供联调"}
+                      {m.size != null ? " · " + sizeText(m.size) : tr(" · 仅供联调", " · Test only")}
                       {m.mtime ? " · " + when(m.mtime) : ""}
                     </small>
                   </span>
@@ -702,42 +846,53 @@ export function Launcher({
               ))}
               {!match.length &&
                 (models.length ? (
-                  <p>没有匹配的模型</p>
+                  <p>{tr("没有匹配的模型", "No matching models")}</p>
                 ) : (
                   <div className="launch-blank">
                     <FileBox />
-                    <span>{state.importLimit ? "拖入 M2 / M3 权重" : "模型目录为空"}</span>
+                    <span>
+                      {state.importLimit
+                        ? tr("拖入 M2 / M3 权重", "Drop M2 or M3 weights here")
+                        : tr("模型目录为空", "Model folder is empty")}
+                    </span>
                   </div>
                 ))}
             </div>
-            {state.more > 0 && <p className="warn">仅显示最近 256 个文件 · 另有 {state.more} 个</p>}
+            {state.more > 0 && (
+              <p className="warn">
+                {tr(
+                  "仅显示最近 256 个文件 · 另有 " + state.more + " 个",
+                  "Showing the latest 256 files · " + state.more + " more",
+                )}
+              </p>
+            )}
             <div className="model-path">
               <Folder />
-              <CopyText value={state.directory} label="复制模型目录" />
+              <CopyText value={state.directory} label={tr("复制模型目录", "Copy model folder")} />
             </div>
           </Panel>
           <Panel className="launch-settings">
-            <h2>运行配置</h2>
+            <h2>{tr("运行配置", "Run settings")}</h2>
             <div className="launch-fields">
               <label>
-                运行方式
+                {tr("运行方式", "Mode")}
                 <Choice
-                  label="运行方式"
+                  label={tr("运行方式", "Mode")}
                   options={[
                     state.site
                       ? (state.site.origin === "replay"
-                          ? "历史回放"
+                          ? tr("历史回放", "Replay")
                           : state.site.environment === "bench"
-                            ? "本机联调"
-                            : "现场推理") +
+                            ? tr("本机联调", "Local test")
+                            : tr("现场推理", "Live inference")) +
                         " · " +
                         (state.site.transport === "http"
                           ? state.site.broker.tls
                             ? "HTTPS"
                             : "HTTP"
                           : "MQTT")
-                      : "现场推理",
-                    "本机推理服务",
+                      : tr("现场推理", "Live inference"),
+                    tr("本机推理服务", "Local inference"),
                   ]}
                   index={mode}
                   onChange={changeMode}
@@ -745,9 +900,9 @@ export function Launcher({
                 />
               </label>
               <label>
-                计算设备
+                {tr("计算设备", "Device")}
                 <Choice
-                  label="计算设备"
+                  label={tr("计算设备", "Device")}
                   options={["CPU", "CUDA"]}
                   index={device}
                   onChange={changeDevice}
@@ -755,10 +910,10 @@ export function Launcher({
                 />
               </label>
               <label>
-                模型权重
+                {tr("模型权重", "Weights")}
                 <Choice
-                  label="模型权重"
-                  options={["主权重", "EMA 权重"]}
+                  label={tr("模型权重", "Weights")}
+                  options={[tr("主权重", "Primary weights"), tr("EMA 权重", "EMA weights")]}
                   index={weights}
                   onChange={changeWeights}
                   disabled={disabled}
@@ -790,8 +945,11 @@ export function Launcher({
       {!!history.length && (
         <details className="workspace-fold">
           <summary>
-            采集历史 <small>{history.length} 次</small>
-            {history.some((item) => !item.closed) && <small className="warn">有未结束记录</small>}
+            {tr("采集历史", "Capture history")}{" "}
+            <small>{tr(history.length + " 次", String(history.length))}</small>
+            {history.some((item) => !item.closed) && (
+              <small className="warn">{tr("有未结束记录", "Unclosed sessions")}</small>
+            )}
           </summary>
           <div className="site-records">
             {history.map((item) => (
@@ -804,7 +962,11 @@ export function Launcher({
                   <span>{when(item.started / 1000)}</span>
                   <i />
                   <span>
-                    {item.closed ? (item.count == null ? "已结束" : item.count + " 拍") : "未收到结束记录"}
+                    {item.closed
+                      ? item.count == null
+                        ? tr("已结束", "Ended")
+                        : item.count + tr(" 拍", item.count === 1 ? " step" : " steps")
+                      : tr("未收到结束记录", "Missing end record")}
                   </span>
                   <i />
                   <span>{sizeText(item.size)}</span>
@@ -823,13 +985,16 @@ export function Launcher({
       {!!state.operations?.length && (
         <details className="workspace-fold">
           <summary>
-            操作记录 <small>最近 {state.operations.length} 条</small>
+            {tr("操作记录", "Activity log")}{" "}
+            <small>
+              {tr("最近 " + state.operations.length + " 条", "Latest " + state.operations.length)}
+            </small>
           </summary>
           <div className="site-records">
             {state.operations.map((op, i) => (
               <div className="row between wrap" key={op.ms + "-" + i}>
                 <div className="row wrap">
-                  <small>{new Date(op.ms).toLocaleString("zh-CN", { hour12: false })}</small>
+                  <small>{new Date(op.ms).toLocaleString(locale(), { hour12: false })}</small>
                   <b>{actionNames[op.code] || op.code}</b>
                   {op.point && (
                     <span className="mqtt-name">
@@ -856,8 +1021,11 @@ export function Launcher({
       {!monitor && !!info.runs.length && (
         <details className="workspace-fold launch-history">
           <summary>
-            推理记录 <small>{info.runs.length} 次</small>
-            {info.runs.some((r) => r.errors || r.missing) && <small className="warn">有异常记录</small>}
+            {tr("推理记录", "Inference history")}{" "}
+            <small>{tr(info.runs.length + " 次", String(info.runs.length))}</small>
+            {info.runs.some((r) => r.errors || r.missing) && (
+              <small className="warn">{tr("有异常记录", "Issues detected")}</small>
+            )}
           </summary>
           <ul>
             {info.runs.map((r) => (
@@ -866,7 +1034,7 @@ export function Launcher({
                   variant="ghost"
                   disabled={!r.seq}
                   onClick={() => view(r.run)}
-                  aria-label={"查看运行 " + r.run.slice(0, 8)}
+                  aria-label={tr("查看运行 ", "View run ") + r.run.slice(0, 8)}
                 >
                   <span className="history-name">
                     <b>{r.instance}</b>
@@ -875,9 +1043,11 @@ export function Launcher({
                     </small>
                   </span>
                   <span className="history-fingerprint" title={r.version}>
-                    模型 / {r.version.slice(0, 10)}
+                    {tr("模型 /", "Model /")} {r.version.slice(0, 10)}
                   </span>
-                  <span>{r.calls ?? r.count} 拍</span>
+                  <span>
+                    {r.calls ?? r.count} {tr("拍", (r.calls ?? r.count) === 1 ? "step" : "steps")}
+                  </span>
                   <AntTag
                     theme={
                       r.errors || r.missing
@@ -890,12 +1060,12 @@ export function Launcher({
                     }
                   >
                     {r.errors || r.missing
-                      ? "有异常"
+                      ? tr("有异常", "Issues")
                       : r.ended
-                        ? "已结束"
+                        ? tr("已结束", "Ended")
                         : r.run === job.episode && live
-                          ? "运行中"
-                          : "未结束"}
+                          ? tr("运行中", "Running")
+                          : tr("未结束", "Not ended")}
                   </AntTag>
                   <ChevronRight />
                 </Button>
@@ -906,8 +1076,11 @@ export function Launcher({
       )}
       {file && (
         <Modal
-          title="导入权重"
-          description="仅导入来源可信的 M2 / M3 权重。"
+          title={tr("导入权重", "Import weights")}
+          description={tr(
+            "仅导入来源可信的 M2 / M3 权重。",
+            "Only import M2 or M3 weights from a trusted source.",
+          )}
           close={() => {
             if (!pending) setFile(undefined)
           }}
@@ -917,7 +1090,7 @@ export function Launcher({
           </p>
           <div className="row end">
             <Button variant="outline" disabled={!!pending} onClick={() => setFile(undefined)}>
-              取消
+              {tr("取消", "Cancel")}
             </Button>
             <Button
               variant="primary"
@@ -925,7 +1098,7 @@ export function Launcher({
               disabled={!!pending}
               onClick={() => send("import")}
             >
-              确认导入
+              {tr("确认导入", "Confirm import")}
             </Button>
           </div>
         </Modal>
@@ -934,33 +1107,49 @@ export function Launcher({
         <Modal
           title={
             state.site?.environment === "bench" && field
-              ? "停止本机联调？"
+              ? tr("停止本机联调？", "Stop local test?")
               : acquiring
-                ? "停止现场采集？"
+                ? tr("停止现场采集？", "Stop data capture?")
                 : field
-                  ? "停止现场推理服务？"
-                  : "停止本机推理服务？"
+                  ? tr("停止现场推理服务？", "Stop live inference?")
+                  : tr("停止本机推理服务？", "Stop local inference?")
           }
           description={
             acquiring
-              ? "接口将关闭，已采集记录保留。"
+              ? tr("接口将关闭，已采集记录保留。", "The interface will close. Captured data will be kept.")
               : field
-                ? "接口将关闭。已发送的指令无法撤回，未到达的回执可能丢失。"
-                : "本机客户端将无法继续请求此实例。"
+                ? tr(
+                    "接口将关闭。已发送的指令无法撤回，未到达的回执可能丢失。",
+                    "The interface will close. Sent commands cannot be recalled. Pending acknowledgments may be lost.",
+                  )
+                : tr("本机客户端将无法继续请求此实例。", "Local clients will lose access to this instance.")
           }
           close={() => confirmStop(undefined)}
         >
           {job.mqtt?.armed && (
             <p className="warn" role="alert">
-              下发仍在启用中。请先暂停下发并核对现场接管状态。
+              {tr(
+                "下发仍在启用中。请先暂停下发并核对现场接管状态。",
+                "Commands are enabled. Pause them and verify local control has resumed before stopping.",
+              )}
             </p>
           )}
           {job.mqtt?.pending && (
             <p className="warn" role="alert">
-              仍有指令在途。请先核对执行端回执。
+              {tr(
+                "仍有指令在途。请先核对执行端回执。",
+                "A command is pending. Check its acknowledgment before stopping.",
+              )}
             </p>
           )}
-          {state.automatic && <p className="warn">手动停止会同时取消此接口的自动启动。</p>}
+          {state.automatic && (
+            <p className="warn">
+              {tr(
+                "手动停止会同时取消此接口的自动启动。",
+                "Stopping manually also disables auto-start for this interface.",
+              )}
+            </p>
+          )}
           <p className="launch-filename">
             {acquiring
               ? state.site?.site + " / " + state.site?.unit
@@ -968,14 +1157,14 @@ export function Launcher({
           </p>
           <div className="row end">
             <Button variant="outline" onClick={() => confirmStop(undefined)}>
-              取消
+              {tr("取消", "Cancel")}
             </Button>
             <Button
               variant="destructive"
               disabled={!!pending || stop !== state.revision}
               onClick={() => send("stop", { revision: stop })}
             >
-              {acquiring ? "确认停止采集" : "确认停止并卸载"}
+              {acquiring ? tr("确认停止采集", "Stop capture") : tr("确认停止并卸载", "Stop and unload")}
             </Button>
           </div>
         </Modal>

@@ -2,7 +2,8 @@ import { type CSSProperties, type ReactNode, useEffect, useRef } from "react"
 import { Menu } from "lucide-react"
 import { SidebarHeader, SidebarProvider, SidebarTrigger, useSidebar } from "@tier0/ui/sidebar"
 
-import { Tool } from "./ui"
+import { tr, switchLanguage } from "./i18n"
+import { Button, Tool } from "./ui"
 
 const sizes = {
   "--sidebar-width": "var(--ds-shell-sidebar)",
@@ -30,9 +31,19 @@ export function WorkspaceHeader() {
             alt=""
           />
           <strong>AIO Scope</strong>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="size-8 p-0"
+            title={tr("Switch to English", "切换到中文")}
+            aria-label={tr("Switch to English", "切换到中文")}
+            onClick={switchLanguage}
+          >
+            {tr("EN", "中文")}
+          </Button>
         </>
       )}
-      <SidebarTrigger className="size-8" title="展开或收起导航" />
+      <SidebarTrigger className="size-8" title={tr("展开或收起导航", "Toggle navigation")} />
     </SidebarHeader>
   )
 }
@@ -53,7 +64,12 @@ export function MobileBar({ page }: { page: string }) {
   }, [openMobile])
   return (
     <div className="mobilebar">
-      <Tool ref={trigger} label="打开导航" aria-expanded={openMobile} onClick={toggleSidebar}>
+      <Tool
+        ref={trigger}
+        label={tr("打开导航", "Open navigation")}
+        aria-expanded={openMobile}
+        onClick={toggleSidebar}
+      >
         <Menu />
       </Tool>
       AIO Scope<span>{page}</span>

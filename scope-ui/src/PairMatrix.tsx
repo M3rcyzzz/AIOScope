@@ -1,26 +1,78 @@
+import { locale, tr } from "./i18n"
 import { memo, useRef, useState, type KeyboardEvent } from "react"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@tier0/ui/table"
-import { Undo2, ListOrdered } from "lucide-react"
-import { Button, Panel } from "./ui"
-import type { Table as Points, Point } from "./interfaceModel"
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@tier0/ui/table"
+import { Undo2, ListOrdered, X } from "lucide-react"
+import { Button, Choice, Panel } from "./ui"
+import { pointKey, type Table as Points, type Point } from "./interfaceModel"
 
 const label = (r: Point, i: number) =>
   [r.type.toUpperCase() + " " + (i + 1), r.id].filter(Boolean).join(" · ")
 
 export function pairingInfo({ cv, mv, pairs }: Points) {
-  const n = mv.map(() => 0)
-  const rows = pairs.map((row) =>
+  const linked = mv.map((): number[] => [])
+  const rows = pairs.map((row, i) =>
     row.reduce((count, x, j) => {
-      n[j] += x
+      if (x) linked[j].push(i)
       return count + x
     }, 0),
   )
   const counts = rows.reduce((a, b) => a + b, 0)
   const conflicts = [
     ...cv.flatMap((p, i) => (rows[i] > 1 || (rows[i] > 0 && p.role !== "track") ? [label(p, i)] : [])),
-    ...mv.flatMap((p, j) => (n[j] > 1 ? [label(p, j)] : [])),
+    ...mv.flatMap((p, j) => (linked[j].length > 1 ? [label(p, j)] : [])),
   ]
-  return { counts, rows, conflicts }
+  return { counts, rows, conflicts, linked }
+}
+
+const primary = (links: number[]) => (links.length === 1 ? links[0] : undefined)
+const signs = ["0", "1", "-1"]
+
+function Direction({
+  mv,
+  j,
+  cv,
+  links,
+  update,
+}: {
+  mv: Point
+  j: number
+  cv: Point[]
+  links: number[]
+  update: (direction: string) => void
+}) {
+  const id = pointKey("mv", j, "direction")
+  const i = primary(links)
+  const target =
+    i !== undefined
+      ? label(cv[i], i)
+      : links.length
+        ? tr("多个 CV", "Multiple CVs")
+        : tr("未配对", "Unpaired")
+  const options = [tr("未知", "Unknown"), tr("正向", "Positive"), tr("反向", "Negative")]
+  const current = signs.indexOf(mv.direction)
+  const name = label(mv, j)
+  const clear = tr(`清除 ${name} 的作用方向`, `Clear direction for ${name}`)
+  return (
+    <TableCell>
+      <div className="pair-direction">
+        <span title={target}>{target}</span>
+        {i !== undefined ? (
+          <Choice
+            id={id}
+            label={tr(`${name} 对 ${target} 的作用方向`, `${name} direction for ${target}`)}
+            options={options}
+            index={current}
+            onChange={(index) => update(signs[index])}
+          />
+        ) : current !== 0 ? (
+          <Button id={id} variant="outline" title={clear} aria-label={clear} onClick={() => update("0")}>
+            {options[current] ?? tr("无效方向", "Invalid direction")}
+            <X aria-hidden />
+          </Button>
+        ) : null}
+      </div>
+    </TableCell>
+  )
 }
 
 export function PairingNote({ t }: { t: Points }) {
@@ -28,8 +80,10 @@ export function PairingNote({ t }: { t: Points }) {
   if (!conflicts.length) return null
   return (
     <p className="warn" role="status">
-      {conflicts.slice(0, 3).join("、")}
-      {conflicts.length > 3 ? " 等" : ""} 超出 M2.30M 的跟踪 CV 一对一主配对约定。
+      {tr(
+        `${conflicts.slice(0, 3).join("、")}${conflicts.length > 3 ? " 等" : ""} 超出 M2.30M 的跟踪 CV 一对一主配对约定。`,
+        `M2.30M expects one-to-one primary pairs for tracking CVs. Check ${conflicts.slice(0, 3).join(", ")}${conflicts.length > 3 ? " and others" : ""}.`,
+      )}
     </p>
   )
 }
@@ -57,7 +111,7 @@ function Name({ point: p, i }: { point: Point; i: number }) {
       <small>
         {p.type.toUpperCase()} {i + 1}
       </small>
-      <strong>{p.id || "未命名"}</strong>
+      <strong>{p.id || tr("未命名", "Unnamed")}</strong>
     </span>
   )
 }
@@ -70,6 +124,8 @@ const Cells = memo(function Cells({
   select,
   focus,
 }: {
+  // Invalidate memoized labels on a language switch without resetting focus.
+  lang: ReturnType<typeof locale>
   row: number[]
   mv: Point[]
   cv: Point
@@ -84,7 +140,7 @@ const Cells = memo(function Cells({
         <Name point={cv} i={i} />
       </TableHead>
       {mv.map((m, j) => {
-        const text = label(cv, i) + " 关联 " + label(m, j)
+        const text = label(cv, i) + tr(" 关联 ", " paired with ") + label(m, j)
         return (
           <TableCell key={j} data-linked={!!row[j]}>
             <label title={text}>
@@ -103,7 +159,9 @@ const Cells = memo(function Cells({
         )
       })}
       <TableCell className="paired-names">
-        {mv.flatMap((m, j) => (row[j] ? [m.id || "MV " + (j + 1)] : [])).join("、") || <small>未指定</small>}
+        {mv.flatMap((m, j) => (row[j] ? [m.id || "MV " + (j + 1)] : [])).join(tr("、", ", ")) || (
+          <small>{tr("未指定", "Unpaired")}</small>
+        )}
       </TableCell>
     </TableRow>
   )
@@ -111,8 +169,8 @@ const Cells = memo(function Cells({
 export function PairMatrix({ t, change }: { t: Points; change: (next: Partial<Points>) => void }) {
   const { cv, mv, pairs } = t
   const [active, move] = useState([0, 0])
-  const [history, remember] = useState<{ before: number[][]; after: number[][] }>()
-  const { counts, rows } = pairingInfo(t)
+  const [history, remember] = useState<{ before: number[][]; after: number[][]; directions: string[] }>()
+  const { counts, rows, linked } = pairingInfo(t)
   const tracks = cv.filter((r) => r.role === "track").length
   const matching = tracks === mv.length
   let idx = 0
@@ -121,16 +179,23 @@ export function PairMatrix({ t, change }: { t: Points; change: (next: Partial<Po
     return mv.map((_, j) => Number(target === j))
   })
   const same = pairs.every((row, i) => row.every((x, j) => x === diagonal[i][j]))
-  function bulk(after: number[][]) {
-    remember({ before: pairs, after })
-    change({ pairs: after })
+  function applyPairs(after: number[][], restore?: string[]) {
+    const next = pairingInfo({ cv, mv, pairs: after }).linked
+    // A sign belongs to an MV's specific primary CV. Never transfer it to another CV.
+    // Save only the direction, so undo keeps subsequent tag, range and unit edits.
+    const updated = mv.map((m, j) => {
+      if (primary(linked[j]) === primary(next[j])) return m
+      const direction = restore?.[j] ?? "0"
+      return direction === m.direction ? m : { ...m, direction }
+    })
+    remember(restore ? undefined : { before: pairs, after, directions: mv.map((m) => m.direction) })
+    change(updated.some((m, j) => m !== mv[j]) ? { pairs: after, mv: updated } : { pairs: after })
   }
   function select(i: number, j: number) {
     const next = pairs.slice()
     next[i] = pairs[i].slice()
     next[i][j] = 1 - next[i][j]
-    change({ pairs: next })
-    remember(undefined)
+    applyPairs(next)
   }
   // Stable event callbacks let a keystroke refresh just the affected rows.
   const latest = useRef(select)
@@ -144,53 +209,61 @@ export function PairMatrix({ t, change }: { t: Points; change: (next: Partial<Po
     <Panel className="pair-panel">
       <div className="row between wrap">
         <div className="row wrap">
-          <h2>CV 与 MV 主配对</h2>
-          <span className="point-default">选填</span>
+          <h2>{tr("CV 与 MV 主配对", "Primary CV–MV pairs")}</h2>
+          <span className="point-default">{tr("选填", "Optional")}</span>
         </div>
         <div className="row wrap">
           {history && history.after === pairs && (
             <Button
               icon={<Undo2 />}
               variant="ghost"
-              onClick={() => {
-                change({ pairs: history.before })
-                remember(undefined)
-              }}
+              onClick={() => applyPairs(history.before, history.directions)}
             >
-              撤销
+              {tr("撤销", "Undo")}
             </Button>
           )}
           <Button
             variant="ghost"
             disabled={!counts}
-            onClick={() => bulk(pairs.map((row) => row.map(() => 0)))}
+            onClick={() => applyPairs(pairs.map((row) => row.map(() => 0)))}
           >
-            清空配对
+            {tr("清空配对", "Clear pairs")}
           </Button>
           {matching && (
-            <Button variant="outline" icon={<ListOrdered />} disabled={same} onClick={() => bulk(diagonal)}>
-              按顺序一一配对
+            <Button
+              variant="outline"
+              icon={<ListOrdered />}
+              disabled={same}
+              onClick={() => applyPairs(diagonal)}
+            >
+              {tr("按顺序一一配对", "Pair in order")}
             </Button>
           )}
         </div>
       </div>
       <div className="matrix-scroll">
-        <Table aria-label="CV 与 MV 主配对，方向键移动，空格切换">
+        <Table
+          aria-label={tr(
+            "CV 与 MV 主配对，方向键移动，空格切换",
+            "Primary CV–MV pairs. Use the arrow keys to move and Space to toggle.",
+          )}
+        >
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">被控变量 CV</TableHead>
+              <TableHead scope="col">{tr("被控变量 CV", "Controlled variable (CV)")}</TableHead>
               {mv.map((m, j) => (
                 <TableHead key={j} scope="col">
                   <Name point={m} i={j} />
                 </TableHead>
               ))}
-              <TableHead scope="col">已关联 MV</TableHead>
+              <TableHead scope="col">{tr("已关联 MV", "Paired MVs")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {cv.map((r, i) => (
               <Cells
                 key={i}
+                lang={locale()}
                 i={i}
                 cv={r}
                 mv={mv}
@@ -200,10 +273,31 @@ export function PairMatrix({ t, change }: { t: Points; change: (next: Partial<Po
               />
             ))}
           </TableBody>
+          <TableFooter className="pair-directions">
+            <TableRow>
+              <TableHead scope="row">{tr("作用方向", "Direction")}</TableHead>
+              {mv.map((m, j) => (
+                <Direction
+                  key={j}
+                  mv={m}
+                  j={j}
+                  cv={cv}
+                  links={linked[j]}
+                  update={(direction) =>
+                    change({ mv: mv.map((row, k) => (j === k ? { ...row, direction } : row)) })
+                  }
+                />
+              ))}
+              <TableCell />
+            </TableRow>
+          </TableFooter>
         </Table>
       </div>
       <span role="status">
-        已选 {counts} 组 · {rows.filter((x) => !x).length} 个 CV 未指定
+        {tr(
+          `已选 ${counts} 组 · ${rows.filter((x) => !x).length} 个 CV 未指定`,
+          `Pairs selected ${counts} · Unpaired CVs ${rows.filter((x) => !x).length}`,
+        )}
       </span>
       <PairingNote t={t} />
     </Panel>

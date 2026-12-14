@@ -21,8 +21,8 @@
   "command_ttl_ms": 1000,
   "ack_timeout_ms": 1700,
   "cv": [
-    {"id": "LT101", "unit": "%", "role": "track", "min": 5, "max": 95, "scale": 2, "priority": 1},
-    {"id": "TT101", "unit": "°C", "role": "track", "min": 20, "max": 80, "scale": 1, "priority": 1}
+    {"id": "LT101", "unit": "%", "role": "track", "min": 5, "max": 95, "precision": 2},
+    {"id": "TT101", "unit": "°C", "role": "track", "min": 20, "max": 80, "precision": 1}
   ],
   "mv": [
     {"id": "FV101", "unit": "%", "min": 10, "max": 90, "slew": 2},

@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import { useEffect, useRef, useState } from "react"
 import { Button, Choice, Panel } from "./ui"
 import { clock, continuous, fmt, signal, matching, type Signal, type Frame } from "./data"
@@ -126,7 +127,7 @@ export function Chart({ frames, f, jump, only }: Props) {
     <Container className={only ? "mini-chart" : "chart"}>
       <div className="row section-head between wrap">
         <div className="row wrap">
-          {!only && <h2>运行趋势</h2>}
+          {!only && <h2>{tr("运行趋势", "Trends")}</h2>}
           {!only && (
             <div className="seg">
               {(["track", "mv", "zone"] as const).map((k, i) => {
@@ -142,7 +143,13 @@ export function Chart({ frames, f, jump, only }: Props) {
                         setMode(k)
                       }}
                     >
-                      {["目标跟踪", "操纵量", "区间与扰动"][i]}
+                      {
+                        [
+                          tr("目标跟踪", "Tracking"),
+                          tr("操纵量", "MVs"),
+                          tr("区间与扰动", "Range & disturbance"),
+                        ][i]
+                      }
                     </Button>
                   )
                 )
@@ -153,7 +160,7 @@ export function Chart({ frames, f, jump, only }: Props) {
         <div className="seg">
           {[60, 120, 0].map((m) => (
             <Button variant="ghost" key={m} aria-pressed={m === count} onClick={() => setCount(m)}>
-              {m ? m + " 拍" : "全部"}
+              {m ? m + tr(" 拍", " steps") : tr("全部", "All")}
             </Button>
           ))}
         </div>
@@ -173,20 +180,23 @@ export function Chart({ frames, f, jump, only }: Props) {
         {canTarget && (
           <span className="row">
             <i className="dashes" />
-            目标值
+            {tr("目标值", "Setpoint")}
           </span>
         )}
         {units.length > 1 && (
           <Choice
-            label="切换趋势单位"
-            options={units.map((u) => u || "未标单位")}
+            label={tr("切换趋势单位", "Trend unit")}
+            options={units.map((u) => u || tr("未标单位", "No unit"))}
             index={units.indexOf(activeUnit)}
             onChange={(i) => setUnit(units[i])}
           />
         )}
         {lines.length < compatible.length && (
           <small>
-            同单位 {lines.length} / {compatible.length} 路
+            {tr(
+              `同单位 ${lines.length} / ${compatible.length} 路`,
+              `${lines.length} of ${compatible.length} in this unit`,
+            )}
           </small>
         )}
       </div>
@@ -195,7 +205,10 @@ export function Chart({ frames, f, jump, only }: Props) {
           width={w}
           height={h}
           role="img"
-          aria-label="按采样时间排列的运行趋势。点击可定格到这一拍"
+          aria-label={tr(
+            "按采样时间排列的运行趋势。点击可定格到这一拍",
+            "Trends by sample time. Select a step to pause there.",
+          )}
           onPointerMove={(e) => setHover(e.clientX - e.currentTarget.getBoundingClientRect().left)}
           onPointerLeave={() => setHover(undefined)}
           onClick={(e) => {
@@ -273,7 +286,9 @@ export function Chart({ frames, f, jump, only }: Props) {
             {clock(cursor.ts)}
           </text>
         </svg>
-        {!nums.length && <div className="no-reads">这段时间缺少读数</div>}
+        {!nums.length && (
+          <div className="no-reads">{tr("这段时间缺少读数", "No readings in this window")}</div>
+        )}
       </div>
     </Container>
   )

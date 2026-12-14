@@ -1,3 +1,4 @@
+import { serverText, tr } from "./i18n"
 import { useEffect, useRef, useState } from "react"
 import { ArrowLeft, ArrowRight, Check, Database, FileUp, Play, Save, X } from "lucide-react"
 import { AntTag, Button, Choice, Empty, Panel } from "./ui"
@@ -17,8 +18,6 @@ import {
 } from "./interfaceModel"
 import "./interface.css"
 
-const steps = ["连接方式", "点表与配对", "核对并启动"]
-
 function Wizard({
   feed,
   create,
@@ -33,10 +32,15 @@ function Wizard({
   back: () => void
 }) {
   const s = feed.info!.launcher!
-  const [draft, update] = useState(() => initial(create ? undefined : s.site))
+  const steps = [
+    tr("连接方式", "Connection"),
+    tr("点表与配对", "Tags and pairs"),
+    tr("核对并启动", "Review and start"),
+  ]
+  const [draft, update] = useState(() => initial(create ? undefined : s.site, s.scaleOverrides))
   const [catalog, setCatalog] = useState(() => new Map<string, string>())
   const [step, go] = useState(0)
-  const [error, fail] = useState("")
+  const [error, fail] = useState<string | (() => string)>("")
   const [test, plan] = useState<Reply>()
   const [checked, check] = useState(false)
   const [pending, wait] = useState(false)
@@ -74,8 +78,8 @@ function Wizard({
     setConfirm(false)
     window.scrollTo({ top: 0 })
   }
-  function message(msg: string) {
-    fail(msg)
+  function message(msg: string | (() => string)) {
+    fail(() => msg)
     window.requestAnimationFrame(() =>
       failure.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
     )
@@ -89,7 +93,7 @@ function Wizard({
         fail("")
         return
       }
-      message(err)
+      message(() => (step === 0 ? checkLink(draft) : (tableIssues(draft, catalog)[0]?.message ?? err)))
       return
     }
     if (step === 0) {
@@ -144,7 +148,12 @@ function Wizard({
         choose(0)
       }
     } catch {
-      message("导入失败。请使用可信的 .pt、.pth 或 .ckpt 文件，确认文件名未重复。")
+      message(() =>
+        tr(
+          "导入失败。请使用可信的 .pt、.pth 或 .ckpt 文件，确认文件名未重复。",
+          "Import failed. Use a trusted .pt, .pth or .ckpt file with a unique name.",
+        ),
+      )
     } finally {
       wait(false)
     }
@@ -154,20 +163,20 @@ function Wizard({
       <header className="row between wrap">
         <div className="identity">
           <div className="row wrap">
-            <h1>模型接口</h1>
-            <AntTag theme="default">{create ? "新建" : "编辑"}</AntTag>
+            <h1>{tr("模型接口", "Model interface")}</h1>
+            <AntTag theme="default">{create ? tr("新建", "New") : tr("编辑", "Edit")}</AntTag>
           </div>
         </div>
         {s.site && (
           <Button icon={<X />} variant="outline" disabled={pending} onClick={cancel}>
-            取消编辑
+            {tr("取消编辑", "Cancel editing")}
           </Button>
         )}
       </header>
-      <nav aria-label="接口配置步骤" className="setup-steps">
+      <nav aria-label={tr("接口配置步骤", "Interface setup steps")} className="setup-steps">
         {steps.map((label, i) => (
           <Button
-            key={label}
+            key={i}
             variant="ghost"
             disabled={i > step || pending}
             aria-current={i === step ? "step" : undefined}
@@ -181,18 +190,21 @@ function Wizard({
       {live && (
         <div className="row between wrap notice">
           <p>
-            {s.site?.site} / {s.site?.unit} 运行中，停止后可保存
+            {tr(
+              `${s.site?.site} / ${s.site?.unit} 运行中，停止后可保存`,
+              `${s.site?.site} / ${s.site?.unit} is running. Stop it before saving.`,
+            )}
           </p>
           <Button variant="outline" onClick={back}>
-            前往现场运行
+            {tr("前往现场运行", "Go to Operations")}
           </Button>
         </div>
       )}
       {moved && (
         <div className="row between wrap notice">
-          <p>当前接口已更换，草稿已过期。</p>
+          <p>{tr("当前接口已更换，草稿已过期。", "The interface changed. This draft is out of date.")}</p>
           <Button variant="outline" onClick={cancel}>
-            读取当前接口
+            {tr("读取当前接口", "Load current interface")}
           </Button>
         </div>
       )}
@@ -213,7 +225,7 @@ function Wizard({
             <>
               <Panel>
                 <div className="row between wrap">
-                  <h2>启动方式</h2>
+                  <h2>{tr("启动方式", "Startup")}</h2>
                   {s.importLimit > 0 && (
                     <>
                       <input
@@ -221,7 +233,7 @@ function Wizard({
                         type="file"
                         accept=".pt,.pth,.ckpt"
                         ref={picker}
-                        aria-label="导入推理权重"
+                        aria-label={tr("导入推理权重", "Import inference weights")}
                         onChange={(e) => {
                           const f = e.target.files?.[0]
                           e.target.value = ""
@@ -234,17 +246,21 @@ function Wizard({
                         disabled={pending || live}
                         onClick={() => picker.current?.click()}
                       >
-                        导入可信权重
+                        {tr("导入可信权重", "Import trusted weights")}
                       </Button>
                     </>
                   )}
                 </div>
                 <div className="form-grid">
                   <label className="form-field">
-                    <span>保存后</span>
+                    <span>{tr("保存后", "After saving")}</span>
                     <Choice
-                      label="保存后"
-                      options={["加载模型并启动推理", "仅启动数采", "仅保存配置"]}
+                      label={tr("保存后", "After saving")}
+                      options={[
+                        tr("加载模型并启动推理", "Load model and start inference"),
+                        tr("仅启动数采", "Start data collection only"),
+                        tr("仅保存配置", "Save only"),
+                      ]}
                       index={mode}
                       onChange={(i) => {
                         choose(i)
@@ -255,29 +271,33 @@ function Wizard({
                   {mode === 0 && (
                     <>
                       <label className="form-field model-choice">
-                        <span>模型权重</span>
+                        <span>{tr("模型权重", "Model weights")}</span>
                         <Choice
-                          label="选择推理权重"
+                          label={tr("选择推理权重", "Choose model weights")}
                           options={s.models.map(
-                            (m) => m.name + (m.source === "import" ? " · 已导入" : " · 本机"),
+                            (m) =>
+                              m.name +
+                              (m.source === "import"
+                                ? tr(" · 已导入", " · Imported")
+                                : tr(" · 本机", " · Local")),
                           )}
                           index={s.models.findIndex((m) => m.id === model)}
                           onChange={(i) => select(s.models[i].id)}
                         />
                       </label>
                       <label className="form-field">
-                        <span>分支</span>
+                        <span>{tr("分支", "Branch")}</span>
                         <Choice
-                          label="权重分支"
-                          options={["主权重 · policy", "EMA · policy_ema"]}
+                          label={tr("权重分支", "Weight branch")}
+                          options={[tr("主权重 · policy", "Main · policy"), "EMA · policy_ema"]}
                           index={weights}
                           onChange={changeWeights}
                         />
                       </label>
                       <label className="form-field">
-                        <span>设备</span>
+                        <span>{tr("设备", "Device")}</span>
                         <Choice
-                          label="推理设备"
+                          label={tr("推理设备", "Inference device")}
                           options={["CPU", "CUDA"]}
                           index={device}
                           onChange={changeDevice}
@@ -289,11 +309,21 @@ function Wizard({
                 {!enabled && (
                   <p role="alert" className="bad">
                     {s.missing.length
-                      ? "缺少模型依赖，请安装 " + s.missing.join("、")
-                      : "请选择或导入模型权重，也可以先启动数采。"}
+                      ? tr(
+                          `缺少模型依赖，请安装 ${s.missing.join("、")}`,
+                          `Install the missing model dependencies (${s.missing.join(", ")}).`,
+                        )
+                      : tr(
+                          "请选择或导入模型权重，也可以先启动数采。",
+                          "Select or import weights, or start data collection first.",
+                        )}
                   </p>
                 )}
-                {draft.model && <p>限定模型指纹 {draft.model}</p>}
+                {draft.model && (
+                  <p>
+                    {tr("限定模型指纹", "Required model fingerprint")} {draft.model}
+                  </p>
+                )}
               </Panel>
               <Panel>
                 <div className="row between wrap">
@@ -302,16 +332,16 @@ function Wizard({
                   </h2>
                   <div className="row wrap">
                     <AntTag theme={draft.observe ? "default" : "warning"}>
-                      {draft.observe ? "只读接入" : "允许下发"}
+                      {draft.observe ? tr("只读接入", "Read-only") : tr("允许下发", "Allow commands")}
                     </AntTag>
                     <AntTag theme="default">
                       {mode === 1
-                        ? "仅采集"
+                        ? tr("仅采集", "Data collection only")
                         : draft.replay
-                          ? "历史回放 · 影子模式锁定"
+                          ? tr("历史回放 · 影子模式锁定", "Replay · Shadow mode locked")
                           : draft.observe
-                            ? "影子模式锁定"
-                            : "默认开启影子模式"}
+                            ? tr("影子模式锁定", "Shadow mode locked")
+                            : tr("默认开启影子模式", "Shadow mode on by default")}
                     </AntTag>
                   </div>
                 </div>
@@ -322,52 +352,77 @@ function Wizard({
                     {draft.cv.length} CV · {draft.mv.length} MV
                   </span>
                   <i />
-                  <span>周期 {draft.period} ms</span>
-                  <i />
                   <span>
-                    {draft.keep ? "沿用凭据" : draft.kind === "external" ? "新 Broker 账号" : "签发新凭据"}
+                    {tr("周期", "Interval")} {draft.period} ms
                   </span>
                   <i />
-                  <span>输入时效 {draft.age} ms</span>
+                  <span>
+                    {draft.keep
+                      ? tr("沿用凭据", "Keep credentials")
+                      : draft.kind === "external"
+                        ? tr("新 Broker 账号", "New broker account")
+                        : tr("签发新凭据", "Issue new credentials")}
+                  </span>
                   <i />
-                  <span>指令有效期 {draft.ttl} ms</span>
+                  <span>
+                    {tr("输入时效", "Max input age")} {draft.age} ms
+                  </span>
                   <i />
-                  <span>回执时限 {draft.timeout} ms</span>
+                  <span>
+                    {tr("指令有效期", "Command lifetime")} {draft.ttl} ms
+                  </span>
+                  <i />
+                  <span>
+                    {tr("回执时限", "ACK timeout")} {draft.timeout} ms
+                  </span>
                 </div>
                 <PairingNote t={draft} />
                 <details>
-                  <summary>核对点表与主配对</summary>
+                  <summary>{tr("核对点表与主配对", "Review tags and primary pairs")}</summary>
                   <div className="stack">
                     {draft.cv.map((r, i) => (
                       <p key={i}>
                         <b>
                           CV {i + 1} · {r.id}
-                        </b>
-                        　
+                        </b>{" "}
                         {r.role === "track"
-                          ? "跟踪目标 ±" + r.precision + " " + r.unit + "，量程 " + r.min + " 至 " + r.max
-                          : (r.role === "zone" ? "区间 " : "扰动参考 ") +
-                            r.min +
-                            " 至 " +
-                            r.max +
-                            " " +
-                            r.unit +
-                            "，上报中点 " +
-                            String((+r.min + +r.max) / 2)}
-                        　·　
+                          ? tr(
+                              `跟踪目标 ±${r.precision} ${r.unit}，量程 ${r.min} 至 ${r.max}`,
+                              `Tracking · Target accuracy ±${r.precision} ${r.unit} · Range ${r.min} to ${r.max}`,
+                            )
+                          : tr(
+                              `${r.role === "zone" ? "区间" : "扰动参考"} ${r.min} 至 ${r.max} ${r.unit}，上报中点 ${(+r.min + +r.max) / 2}`,
+                              `${r.role === "zone" ? "Range" : "Disturbance range"} ${r.min} to ${r.max} ${r.unit} · Report midpoint ${(+r.min + +r.max) / 2}`,
+                            )}
+                        {" · "}
                         {draft.mv
                           .filter((_, j) => draft.pairs[i][j])
                           .map((m) => m.id)
-                          .join("、") || "未指定配对"}
-                        {r.scale && " · 已手动覆盖标度"}
+                          .join(tr("、", ", ")) || tr("未指定配对", "Unpaired")}
+                        {r.scale && tr(" · 手动标度 ", " · Manual scale ") + test.site.cv[i].scale}
+                        {r.tol && tr(" · 容差 ", " · Tolerance ") + test.site.cv[i].tol}
+                        {r.priority &&
+                          +r.priority !== (r.role === "track" ? 1 : 0) &&
+                          tr(" · 优先级 ", " · Priority ") + test.site.cv[i].priority}
                       </p>
                     ))}
                     {draft.mv.map((r, i) => (
                       <p key={i}>
                         <b>
                           MV {i + 1} · {r.id}
-                        </b>
-                        　{r.min} 至 {r.max} {r.unit}，每拍最多变化 {r.slew} {r.unit}
+                        </b>{" "}
+                        {tr(
+                          `${r.min} 至 ${r.max} ${r.unit}，每拍最多变化 ${r.slew} ${r.unit}`,
+                          `${r.min} to ${r.max} ${r.unit} · Max change ${r.slew} ${r.unit} per step`,
+                        )}
+                        {" · "}
+                        {
+                          [
+                            tr("反向", "Negative"),
+                            tr("方向未知", "Direction unknown"),
+                            tr("正向", "Positive"),
+                          ][test.site.gain_sign[i] + 1]
+                        }
                       </p>
                     ))}
                   </div>
@@ -375,15 +430,27 @@ function Wizard({
                 <Directory profile={test.site} capture={mode === 1} />
                 {!draft.keep && draft.kind !== "external" && (
                   <p role="status" className="warn">
-                    新凭据仅显示一次。{s.site && "旧地址或凭据可能失效。"}
+                    {tr("新凭据仅显示一次。", "New credentials appear only once.")}
+                    {s.site &&
+                      tr("旧地址或凭据可能失效。", " The previous address or credentials may stop working.")}
                   </p>
                 )}
                 {requiresConfirm && (
                   <label className="row confirm-input">
                     <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
                     <span>
-                      {s.site ? "确认用此配置替换当前接口。" : ""}
-                      {!draft.observe ? "已核对点位、限幅和控制权限。" : ""}
+                      {s.site
+                        ? tr(
+                            "确认用此配置替换当前接口。",
+                            "Replace the current interface with this configuration. ",
+                          )
+                        : ""}
+                      {!draft.observe
+                        ? tr(
+                            "已核对点位、限幅和控制权限。",
+                            "I have checked the tags, limits and control permissions.",
+                          )
+                        : ""}
                     </span>
                   </label>
                 )}
@@ -394,12 +461,12 @@ function Wizard({
       </fieldset>
       {error && (
         <p role="alert" className="bad" ref={failure}>
-          {error}
+          {typeof error === "function" ? error() : serverText(error)}
         </p>
       )}
       {step === 2 && changed && !live && !moved && (
         <p role="status" className="warn">
-          服务状态已更新，请重新校验。
+          {tr("服务状态已更新，请重新校验。", "The service state changed. Validate again.")}
         </p>
       )}
       <div className="row between wrap setup-footer">
@@ -411,14 +478,18 @@ function Wizard({
               icon={<ArrowLeft />}
               onClick={() => switchTo(step - 1)}
             >
-              上一步
+              {tr("上一步", "Back")}
             </Button>
           )}
         </span>
         <div className="row wrap">
           {step < 2 || (changed && !live) ? (
             <Button loading={pending} disabled={pending || moved} icon={<ArrowRight />} onClick={verify}>
-              {step === 0 ? "下一步，填写点表" : step === 1 ? "校验并预览" : "重新校验"}
+              {step === 0
+                ? tr("下一步，填写点表", "Next, configure tags")
+                : step === 1
+                  ? tr("校验并预览", "Validate and preview")
+                  : tr("重新校验", "Validate again")}
             </Button>
           ) : (
             <Button
@@ -427,7 +498,11 @@ function Wizard({
               icon={mode === 2 ? <Save /> : mode === 1 ? <Database /> : <Play />}
               onClick={apply}
             >
-              {mode === 2 ? "保存配置" : mode === 1 ? "保存并启动数采" : "保存并启动推理"}
+              {mode === 2
+                ? tr("保存配置", "Save settings")
+                : mode === 1
+                  ? tr("保存并启动数采", "Save and start collection")
+                  : tr("保存并启动推理", "Save and start inference")}
             </Button>
           )}
         </div>
@@ -486,11 +561,17 @@ export function Interface({ feed, back }: { feed: Feed; back: () => void }) {
           back={back}
         />
       ) : (
-        <Empty title="配置由推理机管理" detail={s.siteError || "工作台未启用接口配置权限。"} />
+        <Empty
+          title={tr("配置由推理机管理", "Managed by the inference host")}
+          detail={
+            serverText(s.siteError || "") ||
+            tr("工作台未启用接口配置权限。", "Interface editing is disabled on this workbench.")
+          }
+        />
       )}
       {result?.launchError && !secret && (
         <p role="alert" className="bad">
-          {result.launchError}
+          {serverText(result.launchError)}
         </p>
       )}
       {result?.credential && secret && (

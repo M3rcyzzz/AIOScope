@@ -1,3 +1,4 @@
+import { tr, serverText } from "./i18n"
 import { useId, useRef, useState } from "react"
 import { ChevronDown, ChevronUp, Search } from "lucide-react"
 import { AntTag, Button, Grid, Input, Modal } from "./ui"
@@ -24,15 +25,16 @@ type Props = {
 
 const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 const display = (value?: number | null) => (Number.isFinite(value) ? String(value) : "—")
-const range = (p: Channel) => p.min + " 至 " + p.max + " " + p.unit
+const range = (p: Channel) => p.min + tr(" 至 ", " to ") + p.max + " " + p.unit
 
 function validate({ text, point }: Edit) {
   const raw = text.trim()
-  if (!raw) return "请输入 SP"
+  if (!raw) return tr("请输入 SP", "Enter a setpoint")
   const value = Number(raw)
-  if (!decimal.test(raw) || !Number.isFinite(value)) return "请输入有效数值"
-  if (value === 0 && /[1-9]/.test(raw.split(/[eE]/)[0])) return "数值精度超限"
-  return value < point.min || value > point.max ? "超出量程 · " + range(point) : ""
+  if (!decimal.test(raw) || !Number.isFinite(value)) return tr("请输入有效数值", "Enter a valid number")
+  if (value === 0 && /[1-9]/.test(raw.split(/[eE]/)[0]))
+    return tr("数值精度超限", "Value exceeds numeric precision")
+  return value < point.min || value > point.max ? tr("超出量程 · ", "Out of range · ") + range(point) : ""
 }
 
 export function Setpoints({ feed, site, link, fail }: Props) {
@@ -64,17 +66,18 @@ export function Setpoints({ feed, site, link, fail }: Props) {
   const next =
     pending && hasLocal(pending)
       ? display(link.targets[pending]) + " " + (tracks.find((p) => p.id === pending)?.unit ?? "")
-      : "恢复跟随"
+      : tr("恢复跟随", "Follow client SP")
 
+  const pendingStatus = tr("下一拍待生效", "Pending next step")
   function lock() {
-    if (readOnly) return "只读"
-    if (job.phase !== "running" || !job.episode || !revision) return "服务未就绪"
-    if (feed.error || !link.online) return "连接中断"
-    if (link.pending) return "指令在途"
-    if (link.armed) return "下发中"
-    if (pending) return "下一拍待生效"
-    if (link.block === "waiting") return "等待首拍"
-    if (link.block === "stale") return "采样过期"
+    if (readOnly) return tr("只读", "Read-only")
+    if (job.phase !== "running" || !job.episode || !revision) return tr("服务未就绪", "Service not ready")
+    if (feed.error || !link.online) return tr("连接中断", "Disconnected")
+    if (link.pending) return tr("指令在途", "Command in flight")
+    if (link.armed) return tr("下发中", "Commands enabled")
+    if (pending) return pendingStatus
+    if (link.block === "waiting") return tr("等待首拍", "Waiting for first sample")
+    if (link.block === "stale") return tr("采样过期", "Stale sample")
     if (
       state?.operationError ||
       feed.info?.warning ||
@@ -82,7 +85,7 @@ export function Setpoints({ feed, site, link, fail }: Props) {
       !feed.info?.receiver?.live ||
       !["", "shadow_on", "observe_only", "no_permit"].includes(link.block)
     )
-      return "记录服务异常"
+      return tr("记录服务异常", "Recorder error")
     return ""
   }
   const blocked = lock()
@@ -115,8 +118,8 @@ export function Setpoints({ feed, site, link, fail }: Props) {
   const changed =
     edit && (edit.episode !== job.episode || edit.site !== site.id || edit.revision !== revision)
   const unavailable = changed
-    ? "会话或运行状态已变化"
-    : blocked || (edit && invalidPoint(edit.point.id) ? "测量异常" : "")
+    ? tr("会话或运行状态已变化", "Session or runtime state changed")
+    : blocked || (edit && invalidPoint(edit.point.id) ? tr("测量异常", "Invalid measurement") : "")
   const unchanged = edit?.local && Number(edit.text) === edit.original
 
   async function submit(restore: boolean) {
@@ -135,7 +138,7 @@ export function Setpoints({ feed, site, link, fail }: Props) {
       })
       setEdit(undefined)
     } catch (e) {
-      const message = e instanceof Error ? e.message : "SP 调整未确认"
+      const message = e instanceof Error ? e.message : tr("SP 调整未确认", "Setpoint change unconfirmed")
       setError(message)
       fail(message)
     } finally {
@@ -144,10 +147,14 @@ export function Setpoints({ feed, site, link, fail }: Props) {
   }
 
   return (
-    <section className="mqtt-setpoints sp-targets" aria-label="设定值 SP" data-expanded={all}>
+    <section
+      className="mqtt-setpoints sp-targets"
+      aria-label={tr("设定值 SP", "Setpoints (SP)")}
+      data-expanded={all}
+    >
       <div className="row between wrap">
         <div className="row wrap">
-          <h3>设定值 SP</h3>
+          <h3>{tr("设定值 SP", "Setpoints (SP)")}</h3>
           {more && !!local.length && (
             <Button
               variant={filtered ? "secondary" : "outline"}
@@ -158,17 +165,17 @@ export function Setpoints({ feed, site, link, fail }: Props) {
                 search("")
               }}
             >
-              本地 {local.length}
+              {tr("本地", "Local")} {local.length}
             </Button>
           )}
-          {blocked && blocked !== "下一拍待生效" && (
+          {blocked && blocked !== pendingStatus && (
             <span role="status" className="mqtt-name">
               {blocked}
             </span>
           )}
           {pending && (
             <span role="status" className="mqtt-name">
-              下一拍待生效 · {pending} → {next}
+              {pendingStatus} · {pending} → {next}
             </span>
           )}
         </div>
@@ -178,8 +185,8 @@ export function Setpoints({ feed, site, link, fail }: Props) {
               <Input
                 type="search"
                 icon={<Search size={16} />}
-                aria-label="搜索跟踪点"
-                placeholder="搜索点名"
+                aria-label={tr("搜索跟踪点", "Search tracking tags")}
+                placeholder={tr("搜索点名", "Search tags")}
                 wrapClassName="w-48 min-w-0"
                 value={query}
                 onChange={(event) => search(event.target.value)}
@@ -195,14 +202,23 @@ export function Setpoints({ feed, site, link, fail }: Props) {
                 search("")
               }}
             >
-              {all ? "收起" : "全部 " + tracks.length + " 个"}
+              {all
+                ? tr("收起", "Collapse")
+                : tr("全部 " + tracks.length + " 个", "Show all (" + tracks.length + ")")}
             </Button>
           </div>
         )}
       </div>
       {visible.length ? (
         <Grid
-          headers={["点名", "实测 PV", "接入端 SP", "推理 SP", "来源", ...(readOnly ? [] : ["操作"])]}
+          headers={[
+            tr("点名", "Tag"),
+            tr("实测 PV", "PV"),
+            tr("接入端 SP", "Client SP"),
+            tr("推理 SP", "Model SP"),
+            tr("来源", "Source"),
+            ...(readOnly ? [] : [tr("操作", "Action")]),
+          ]}
           rows={visible.map((point) => {
             const { id } = point
             const current = sample(id)
@@ -213,31 +229,37 @@ export function Setpoints({ feed, site, link, fail }: Props) {
               </span>,
               <span className={invalid ? "warn" : ""}>
                 {display(current?.value)}
-                {current && invalid ? " · 无效" : ""}
+                {current && invalid ? tr(" · 无效", " · Invalid") : ""}
               </span>,
               display(current?.target),
               <b>{display(current?.effective_target)}</b>,
-              current?.local ? <AntTag theme="default">本地</AntTag> : current ? "跟随" : "—",
+              current?.local ? (
+                <AntTag theme="default">{tr("本地", "Local")}</AntTag>
+              ) : current ? (
+                tr("跟随", "Client")
+              ) : (
+                "—"
+              ),
               ...(readOnly
                 ? []
                 : [
                     <Button
                       variant="outline"
-                      aria-label={"调整 " + id + " 的 SP"}
+                      aria-label={tr("调整 " + id + " 的 SP", "Adjust setpoint for " + id)}
                       disabled={!!blocked || invalid || !!saving}
                       onClick={() => open(point)}
                     >
-                      调整
+                      {tr("调整", "Adjust")}
                     </Button>,
                   ]),
             ]
           })}
         />
       ) : (
-        <span role="status">没有匹配的跟踪点</span>
+        <span role="status">{tr("没有匹配的跟踪点", "No matching tracking tags")}</span>
       )}
       {edit && !readOnly && (
-        <Modal title="调整设定值 SP" close={() => !saving && setEdit(undefined)}>
+        <Modal title={tr("调整设定值 SP", "Adjust setpoint")} close={() => !saving && setEdit(undefined)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -247,32 +269,34 @@ export function Setpoints({ feed, site, link, fail }: Props) {
           >
             <dl className="details-list">
               <div>
-                <dt>点名</dt>
+                <dt>{tr("点名", "Tag")}</dt>
                 <dd>{edit.point.id}</dd>
               </div>
               <div>
-                <dt>量程</dt>
+                <dt>{tr("量程", "Range")}</dt>
                 <dd>{range(edit.point)}</dd>
               </div>
               <div>
-                <dt>原推理 SP</dt>
+                <dt>{tr("原推理 SP", "Original model SP")}</dt>
                 <dd>
                   {edit.original} {edit.point.unit}
                 </dd>
               </div>
               <div>
-                <dt>接入端 SP</dt>
+                <dt>{tr("接入端 SP", "Client SP")}</dt>
                 <dd>
                   {changed ? "—" : display(sample(edit.point.id)?.target)} {edit.point.unit}
                 </dd>
               </div>
               <div>
-                <dt>本地设定</dt>
-                <dd>仅本次会话</dd>
+                <dt>{tr("本地设定", "Local override")}</dt>
+                <dd>{tr("仅本次会话", "This session only")}</dd>
               </div>
             </dl>
             <div className="field">
-              <label htmlFor={inputId}>新设定值 SP（{edit.point.unit}）</label>
+              <label htmlFor={inputId}>
+                {tr("新设定值 SP（" + edit.point.unit + "）", "New setpoint (" + edit.point.unit + ")")}
+              </label>
               <div className="row">
                 <Input
                   ref={input}
@@ -294,7 +318,7 @@ export function Setpoints({ feed, site, link, fail }: Props) {
                   <Button
                     type="button"
                     variant="outline"
-                    aria-label="切换正负号"
+                    aria-label={tr("切换正负号", "Toggle sign")}
                     disabled={!!saving || !!changed}
                     onClick={() => {
                       const raw = edit.text.trim()
@@ -318,12 +342,12 @@ export function Setpoints({ feed, site, link, fail }: Props) {
             </div>
             {!saving && (error || unavailable) && (
               <span className="bad" role="alert">
-                {error || unavailable}
+                {serverText(error) || unavailable}
               </span>
             )}
             <div className="row end wrap">
               <Button type="button" variant="outline" disabled={!!saving} onClick={() => setEdit(undefined)}>
-                取消
+                {tr("取消", "Cancel")}
               </Button>
               {edit.local && (
                 <Button
@@ -333,7 +357,7 @@ export function Setpoints({ feed, site, link, fail }: Props) {
                   loading={saving === "restore"}
                   onClick={() => void submit(true)}
                 >
-                  恢复跟随
+                  {tr("恢复跟随", "Follow client SP")}
                 </Button>
               )}
               <Button
@@ -342,7 +366,7 @@ export function Setpoints({ feed, site, link, fail }: Props) {
                 loading={saving === "apply"}
                 disabled={!!saving || !!unavailable || !!issue || !!unchanged}
               >
-                应用到下一拍
+                {tr("应用到下一拍", "Apply on next step")}
               </Button>
             </div>
           </form>

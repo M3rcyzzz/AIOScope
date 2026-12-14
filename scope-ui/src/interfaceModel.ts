@@ -1,3 +1,4 @@
+import { tr } from "./i18n"
 import type { Profile } from "./Mqtt"
 
 export type Kind = "http" | "managed" | "external"
@@ -12,6 +13,8 @@ export type Point = {
   precision: string
   modes?: Partial<Record<Role, Settings>>
   scale: string
+  manualScale?: boolean
+  explicitTol?: boolean
   tol: string
   priority: string
   slew: string
@@ -76,7 +79,14 @@ export function timers(period: string) {
     timeout: p > 0 ? String(Math.floor(p * 0.9)) : "",
   }
 }
-export function initial(p?: Profile): Draft {
+type ConfigCV = Omit<Profile["cv"][number], "scale" | "priority"> & {
+  precision?: number
+  scale?: number | null
+  priority?: number
+}
+type ConfigProfile = Omit<Profile, "cv"> & { cv: ConfigCV[] }
+
+export function initial(p?: ConfigProfile, overrides?: string[]): Draft {
   const kind = p?.transport === "http" ? "http" : p?.managed ? "managed" : p ? "external" : "http"
   const b = p?.broker
   return {
@@ -110,13 +120,15 @@ export function initial(p?: Profile): Draft {
               id: r.id,
               unit: r.unit,
               role: r.role,
+              manualScale: overrides ? overrides.includes(r.id) : "id" in p ? false : undefined,
               min: String(r.min),
               max: String(r.max),
-              scale: String(r.scale),
+              precision: String(r.precision ?? ""),
+              scale: String(r.scale ?? ""),
               tol: r.tol === undefined ? "" : String(r.tol),
-              priority: String(r.priority),
+              priority: String(r.priority ?? ""),
             },
-            true,
+            r.precision === undefined,
           ),
         )
       : [emptyPoint("cv")],
@@ -150,65 +162,105 @@ export function isLocal(host: string) {
 }
 export function checkLink(d: Draft) {
   if (!name.test(d.site) || !name.test(d.unit))
-    return "请填写站点和装置标识。以字母或数字开头，可含横线、下划线和点。"
+    return tr(
+      "请填写站点和装置标识。以字母或数字开头，可含横线、下划线和点。",
+      "Enter site and unit IDs. Start with a letter or number. Periods, hyphens and underscores are allowed.",
+    )
   if (!d.prefix.split("/").every((s) => name.test(s)) || d.prefix.length > 128)
-    return "请检查路径前缀。不要使用开头、结尾斜杠或通配符。"
-  if (!d.host) return d.kind === "external" ? "请填写 Broker 主机名或 IP" : "请填写推理机上要监听的 IPv4 地址"
+    return tr(
+      "请检查路径前缀。不要使用开头、结尾斜杠或通配符。",
+      "Check the prefix. Remove wildcards and leading or trailing slashes.",
+    )
+  if (!d.host)
+    return d.kind === "external"
+      ? tr("请填写 Broker 主机名或 IP", "Enter the broker host or IP")
+      : tr("请填写推理机上要监听的 IPv4 地址", "Enter the inference host IPv4 address")
   if (
     d.kind !== "external" &&
     (!/^\d+\.\d+\.\d+\.\d+$/.test(d.host) ||
       d.host === "0.0.0.0" ||
       d.host.split(".").some((n) => Number(n) > 255))
   )
-    return "请指定推理机上具体的 IPv4 地址，不能监听所有网卡。"
+    return tr(
+      "请指定推理机上具体的 IPv4 地址，不能监听所有网卡。",
+      "Use a specific IPv4 address on the inference host.",
+    )
   if (!/^\d+$/.test(d.port) || Number(d.port) > 65535 || Number(d.port) < (d.kind === "external" ? 1 : 1024))
-    return "请核对端口。托管服务可使用 1024 至 65535。"
-  if (!d.tls && !isLocal(d.host)) return "跨机接入需要 TLS"
+    return tr(
+      "请核对端口。托管服务可使用 1024 至 65535。",
+      "Check the port. Managed services use ports 1024–65535.",
+    )
+  if (!d.tls && !isLocal(d.host)) return tr("跨机接入需要 TLS", "Remote connections require TLS")
   if (!d.keep && d.kind === "external" && (!d.username || !d.password))
-    return "请填写 Scope 登录现有 Broker 的用户名和密码"
+    return tr("请填写 Scope 登录现有 Broker 的用户名和密码", "Enter the broker username and password")
   if (
     ![d.period, d.age, d.ttl, d.timeout].every((s) => /^\d+$/.test(s) && Number(s) > 0) ||
     +d.period < 100 ||
     +d.period > 3600000
   )
-    return "采样周期应为 100 至 3600000 毫秒，各时限需为正整数。"
+    return tr(
+      "采样周期应为 100 至 3600000 毫秒，各时限需为正整数。",
+      "Use a period of 100–3600000 ms and positive integer timeouts.",
+    )
   if (+d.age > +d.period || +d.ttl > +d.timeout || +d.timeout > +d.period)
-    return "输入时效、回执时限不能大于采样周期，指令有效期不能大于回执时限。"
-  if (d.model && !/^[a-f0-9]{64}$/.test(d.model)) return "请填写完整的 64 位小写模型指纹，或留空"
+    return tr(
+      "输入时效、回执时限不能大于采样周期，指令有效期不能大于回执时限。",
+      "Sample age and ACK timeout must fit within a period. Command TTL cannot exceed ACK timeout.",
+    )
+  if (d.model && !/^[a-f0-9]{64}$/.test(d.model))
+    return tr(
+      "请填写完整的 64 位小写模型指纹，或留空",
+      "Enter the 64-character lowercase model hash or leave blank",
+    )
   return ""
 }
 
 // The UI holds process requirements. Only the boundary translates them into model inputs.
 // A tracking precision is one side of ±precision, not the full width of the band.
 export function autoScale(r: Pick<Point, "role" | "min" | "max" | "precision">) {
-  if (r.role === "track") return +r.precision
+  if (r.role === "track") return decimal(r.precision) && +r.precision > 0 ? +r.precision : NaN
   return decimal(r.min) && decimal(r.max) && +r.max > +r.min ? (+r.max - +r.min) / 2 : NaN
 }
-export function effectiveCV(r: Point) {
-  const scale = r.scale !== "" ? +r.scale : autoScale(r)
-  const tol = r.role === "track" ? +r.precision : r.tol !== "" ? +r.tol : scale
-  return { scale, tol, priority: +priorityOf(r) }
-}
-
 function readCV(r: Point, legacy: boolean): Point {
   if (r.role === "track") {
-    if (r.precision && r.tol && +r.precision !== +r.tol)
-      throw new Error("同一跟踪点的 precision 与 tol 不一致")
+    if (r.tol && (!decimal(r.tol) || (r.precision && +r.precision !== +r.tol)))
+      throw new Error(tr("同一跟踪点的 precision 与 tol 不一致", "Tracking precision and tol must match"))
     r.precision = r.precision || r.tol || (legacy ? r.scale : "")
+    r.explicitTol = !!r.tol
     r.tol = ""
-  } else if (r.precision) throw new Error("只有跟踪点需要填写 precision")
-  if (legacy && r.scale && decimal(r.scale) && +r.scale === autoScale(r)) r.scale = ""
+  } else if (r.precision)
+    throw new Error(tr("只有跟踪点需要填写 precision", "Only tracking points accept precision"))
+  // Resolved v1 profiles always contain scale. Editable range rows only carry
+  // it when explicitly set, even when it happens to equal the half span.
+  const derived = r.role === "track" ? legacy : r.manualScale === false
+  if (derived && !r.manualScale && r.scale && decimal(r.scale) && +r.scale === autoScale(r)) r.scale = ""
+  r.manualScale = r.scale !== ""
   return r
 }
 
 type Role = Point["role"]
-type Settings = Pick<Point, "min" | "max" | "precision" | "scale" | "tol" | "priority">
+type Settings = Pick<
+  Point,
+  "explicitTol" | "manualScale" | "min" | "max" | "precision" | "scale" | "tol" | "priority"
+>
 export function setRole(r: Point, role: Role): Point {
-  const { min, max, precision, scale, tol, priority } = r
-  const modes = { ...r.modes, [r.role]: { min, max, precision, scale, tol, priority } }
+  const { min, max, precision, scale, manualScale, explicitTol, tol, priority } = r
+  const modes = {
+    ...r.modes,
+    [r.role]: { min, max, precision, scale, manualScale, explicitTol, tol, priority },
+  }
   return {
     ...r,
-    ...(modes[role] ?? { min: "", max: "", precision: "", scale: "", tol: "", priority: "" }),
+    ...(modes[role] ?? {
+      manualScale: false,
+      explicitTol: false,
+      min: "",
+      max: "",
+      precision: "",
+      scale: "",
+      tol: "",
+      priority: "",
+    }),
     modes,
     role,
   }
@@ -217,25 +269,43 @@ export const validPointName = (s: string) => name.test(s)
 export const validUnit = (s: string) =>
   s.length > 0 && [...s].length <= 32 && s.trim() === s && !/[\p{C}\p{Z}]/u.test(s.replaceAll(" ", ""))
 
-// Defaults are resolved on output so changing a role never overwrites an explicit zero.
-export function priorityOf(row: Point) {
-  return row.priority === "" ? (row.role === "track" ? "1" : "0") : row.priority
-}
 export function pointKey(kind: Point["type"], i: number, key: keyof Point) {
   return "point-" + kind + "-" + i + "-" + key
 }
 export const pointLabels = {
-  id: "点名",
-  unit: "单位",
-  min: "下限",
-  max: "上限",
-  precision: "期望控制精度",
-  scale: "手动标度",
-  tol: "容差",
-  role: "角色",
-  priority: "优先级",
-  slew: "每拍最大变化量",
-  direction: "作用方向",
+  get id() {
+    return tr("点名", "Tag")
+  },
+  get unit() {
+    return tr("单位", "Unit")
+  },
+  get min() {
+    return tr("下限", "Lower limit")
+  },
+  get max() {
+    return tr("上限", "Upper limit")
+  },
+  get precision() {
+    return tr("期望控制精度", "Target accuracy")
+  },
+  get scale() {
+    return tr("手动标度", "Manual scale")
+  },
+  get tol() {
+    return tr("容差", "Tolerance")
+  },
+  get role() {
+    return tr("角色", "Role")
+  },
+  get priority() {
+    return tr("优先级", "Priority")
+  },
+  get slew() {
+    return tr("每拍最大变化量", "Max change/step")
+  },
+  get direction() {
+    return tr("作用方向", "Direction")
+  },
 } as const
 export type PointField = keyof typeof pointLabels
 export type Issue = { message: string; field?: string; reason: string }
@@ -249,7 +319,10 @@ export function tableIssues(t: Table, catalog?: Map<string, string>): Issue[] {
     t.mv.length > 128 ||
     t.cv.length * t.mv.length > 8192
   ) {
-    const message = "需要 1–256 个 CV、1–128 个 MV，配对矩阵最多 8192 项"
+    const message = tr(
+      "需要 1–256 个 CV、1–128 个 MV，配对矩阵最多 8192 项",
+      "Use 1–256 CVs, 1–128 MVs and at most 8192 pairing cells",
+    )
     return [{ message, reason: message }]
   }
   for (const kind of ["cv", "mv"] as const) {
@@ -271,36 +344,60 @@ export function tableIssues(t: Table, catalog?: Map<string, string>): Issue[] {
           message: point + " · " + pointLabels[key] + "　" + reason,
         })
       const conflict = names.get(r.id)?.find((other) => other !== point)
-      if (!r.id) add("id", "请填写点名")
-      else if (!validPointName(r.id)) add("id", "以字母或数字开头，可用 . _ -，最多 64 位")
-      else if (conflict) add("id", "与 " + conflict + " 重名")
-      if (!r.unit) add("unit", "请填写单位")
-      else if (!validUnit(r.unit)) add("unit", "最多 32 个可打印字符，首尾不留空格")
+      if (!r.id) add("id", tr("请填写点名", "Enter a tag"))
+      else if (!validPointName(r.id))
+        add(
+          "id",
+          tr(
+            "以字母或数字开头，可用 . _ -，最多 64 位",
+            "Start with a letter or digit. Up to 64 letters, digits or . _ -",
+          ),
+        )
+      else if (conflict) add("id", tr("与 ", "Same tag as ") + conflict + tr(" 重名", ""))
+      if (!r.unit) add("unit", tr("请填写单位", "Select a unit"))
+      else if (!validUnit(r.unit))
+        add(
+          "unit",
+          tr(
+            "最多 32 个可打印字符，首尾不留空格",
+            "Up to 32 printable characters. Remove leading and trailing spaces.",
+          ),
+        )
       else if (catalog?.has(r.id) && catalog.get(r.id) !== r.unit && !r.unitConfirmed)
-        add("unit", "与导入点表不同，请确认")
+        add("unit", tr("与导入点表不同，请确认", "Confirm the unit change"))
       const numeric = (key: "min" | "max" | "precision" | "scale" | "tol" | "priority" | "slew") => {
         if (decimal(r[key])) return true
-        add(key, r[key].trim() ? "请输入有效数字" : "请填写" + pointLabels[key])
+        add(
+          key,
+          r[key].trim()
+            ? tr("请输入有效数字", "Enter a valid number")
+            : tr("请填写", "Required field · ") + pointLabels[key],
+        )
         return false
       }
       const hasMin = numeric("min")
       const hasMax = numeric("max")
       const range = +r.max - +r.min
-      if (hasMin && hasMax && range <= 0) add("max", "须大于下限")
+      if (hasMin && hasMax && range <= 0) add("max", tr("须大于下限", "Must exceed the lower limit"))
       if (kind === "cv") {
-        if (r.role === "track" && numeric("precision") && +r.precision <= 0) add("precision", "请填写正数")
+        if (r.role === "track" && numeric("precision") && +r.precision <= 0)
+          add("precision", tr("请填写正数", "Enter a positive number"))
         if (r.role !== "track" && !r.scale && hasMin && hasMax && range > 0 && range / 2 === 0)
-          add("max", "区间过小")
-        if (r.scale !== "" && numeric("scale") && +r.scale <= 0) add("scale", "须大于 0")
-        if (!["track", "zone", "dv"].includes(r.role)) add("role", "请选择角色")
-        if (r.priority !== "" && numeric("priority") && +r.priority < 0) add("priority", "不能小于 0")
-        if (r.tol !== "" && numeric("tol") && +r.tol <= 0) add("tol", "须大于 0")
+          add("max", tr("区间过小", "Range too narrow"))
+        if ((r.manualScale || r.scale !== "") && numeric("scale") && +r.scale <= 0)
+          add("scale", tr("须大于 0", "Must be positive"))
+        if (!["track", "zone", "dv"].includes(r.role)) add("role", tr("请选择角色", "Select a role"))
+        if (r.priority !== "" && numeric("priority") && +r.priority < 0)
+          add("priority", tr("不能小于 0", "Cannot be negative"))
+        if (r.tol !== "" && numeric("tol") && +r.tol <= 0) add("tol", tr("须大于 0", "Must be positive"))
       } else {
         if (numeric("slew")) {
-          if (+r.slew <= 0) add("slew", "须大于 0")
-          else if (hasMin && hasMax && range > 0 && +r.slew > range) add("slew", "不能超过上下限之差")
+          if (+r.slew <= 0) add("slew", tr("须大于 0", "Must be positive"))
+          else if (hasMin && hasMax && range > 0 && +r.slew > range)
+            add("slew", tr("不能超过上下限之差", "Cannot exceed the span"))
         }
-        if (!["-1", "0", "1"].includes(r.direction)) add("direction", "请选择作用方向")
+        if (!["-1", "0", "1"].includes(r.direction))
+          add("direction", tr("请选择作用方向", "Select a direction"))
       }
     })
   }
@@ -308,13 +405,24 @@ export function tableIssues(t: Table, catalog?: Map<string, string>): Issue[] {
     t.pairs.length !== t.cv.length ||
     !t.pairs.every((row) => row.length === t.mv.length && row.every((x) => x === 0 || x === 1))
   ) {
-    const message = "请核对 CV 与 MV 的配对关系"
+    const message = tr("请核对 CV 与 MV 的配对关系", "Check CV and MV pairings")
     issues.push({ message, reason: message })
   }
   return issues
 }
 export function checkTable(t: Table) {
   return tableIssues(t)[0]?.message ?? ""
+}
+// Keep the automatic setting implicit in editable templates. The server resolves
+// it once for the runtime profile, including archives and interface handoff.
+function cvSettings(r: Point) {
+  return {
+    role: r.role,
+    ...(r.role === "track" ? { precision: +r.precision } : {}),
+    ...(r.priority !== "" ? { priority: +r.priority } : {}),
+    ...(r.scale !== "" ? { scale: +r.scale } : {}),
+    ...(r.role === "track" && r.explicitTol ? { tol: +r.precision } : r.tol !== "" ? { tol: +r.tol } : {}),
+  }
 }
 export function payload(d: Draft) {
   const broker = {
@@ -341,16 +449,7 @@ export function payload(d: Draft) {
     max_age_ms: +d.age,
     command_ttl_ms: +d.ttl,
     ack_timeout_ms: +d.timeout,
-    cv: d.cv.map((r) => {
-      const { scale, tol, priority } = effectiveCV(r)
-      return {
-        ...channel(r),
-        role: r.role,
-        scale,
-        priority,
-        ...(tol !== scale || r.tol !== "" ? { tol } : {}),
-      }
-    }),
+    cv: d.cv.map((r) => ({ ...channel(r), ...cvSettings(r) })),
     mv: d.mv.map((r) => ({ ...channel(r), slew: +r.slew })),
     pairing: d.pairs,
     gain_sign: d.mv.map((r) => +r.direction),
@@ -378,7 +477,7 @@ export function splitLine(line: string, delim: string, trim = true) {
       col = ""
     } else col += ch
   }
-  if (quoted) throw new Error("CSV 引号未闭合")
+  if (quoted) throw new Error(tr("CSV 引号未闭合", "Unclosed CSV quote"))
   return [...parts, trim ? col.trim() : col]
 }
 const columns = [
@@ -401,12 +500,8 @@ function pointRows(t: Table) {
     return r.type === "cv"
       ? {
           ...common,
-          role: r.role,
-          ...(r.role === "track" ? { precision: +r.precision } : {}),
-          priority: +priorityOf(r),
+          ...cvSettings(r),
           paired_mv: t.mv.filter((_, j) => t.pairs[i][j]).map((m) => m.id),
-          ...(r.scale !== "" ? { scale: +r.scale } : {}),
-          ...(r.tol !== "" ? { tol: +r.tol } : {}),
         }
       : { ...common, slew: +r.slew, direction: +r.direction }
   })
@@ -421,7 +516,7 @@ export function pointJSON(t?: Table) {
   return JSON.stringify({ points }, null, 2)
 }
 export function tableText(t?: Table) {
-  const headings = t?.cv.some((r) => r.scale || r.tol) ? [...columns, ...advanced] : columns
+  const headings = t?.cv.some((r) => r.scale || r.tol || r.explicitTol) ? [...columns, ...advanced] : columns
   const rows = (t ? pointRows(t) : []).map((r) =>
     headings.map((h) => {
       const v: unknown = (r as Record<string, unknown>)[h]
@@ -434,7 +529,12 @@ export function tableText(t?: Table) {
         row
           .map((x) => {
             if (/^[=+@\t\r]/.test(x) || (/^[-]/.test(x) && !decimal(x)))
-              throw new Error("字段可能被表格软件当作公式，请使用 JSON 点表")
+              throw new Error(
+                tr(
+                  "字段可能被表格软件当作公式，请使用 JSON 点表",
+                  "A cell may be interpreted as a formula. Use JSON.",
+                ),
+              )
             return /[,"\r\n]/.test(x) ? '"' + x.replaceAll('"', '""') + '"' : x
           })
           .join(","),
@@ -443,21 +543,26 @@ export function tableText(t?: Table) {
   )
 }
 
-function rowsAsTable(rows: unknown[], legacy: boolean) {
-  if (rows.length < 2 || rows.length > 384) throw new Error("至少填写一个 CV 和一个 MV，最多 384 行")
+function rowsAsTable(rows: unknown[]) {
+  if (rows.length < 2 || rows.length > 384)
+    throw new Error(tr("至少填写一个 CV 和一个 MV，最多 384 行", "Include a CV and an MV, up to 384 rows"))
   const cv: Point[] = [],
     mv: Point[] = [],
     links: string[][] = []
   rows.forEach((item, i) => {
-    const line = "第 " + (i + 1) + " 条数据"
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(line + " 应为点位对象")
+    const line = tr("第 ", "Row ") + (i + 1) + tr(" 条数据", "")
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      throw new Error(line + tr(" 应为点位对象", " must be a point object"))
     const row = item as Record<string, unknown>
     const r: Record<string, string> = {}
     for (const [key, v] of Object.entries(row)) {
-      if (!columns.includes(key) && !advanced.includes(key)) throw new Error(line + " 有未知字段 " + key)
+      if (!columns.includes(key) && !advanced.includes(key))
+        throw new Error(line + tr(" 有未知字段 ", " has an unknown field · ") + key)
       if (key === "paired_mv" && Array.isArray(v)) {
         if (!v.every((x) => typeof x === "string" && validPointName(x)))
-          throw new Error(line + " 的 paired_mv 应为 MV 点名数组")
+          throw new Error(
+            line + tr(" 的 paired_mv 应为 MV 点名数组", " · paired_mv must be an array of MV tags"),
+          )
         r[key] = v.join("|")
       } else if (v === null) r[key] = ""
       else if (
@@ -465,14 +570,23 @@ function rowsAsTable(rows: unknown[], legacy: boolean) {
         (typeof v === "number" && !["unit", "id", "paired_mv", "type", "role"].includes(key))
       )
         r[key] = String(v)
-      else throw new Error(line + " 的 " + key + " 类型不正确")
+      else throw new Error(line + tr(" 的 ", " · ") + key + tr(" 类型不正确", " has the wrong type"))
     }
     const type = r.type?.toLowerCase()
-    if (type !== "cv" && type !== "mv") throw new Error(line + " 的 type 应为 CV 或 MV")
+    if (type !== "cv" && type !== "mv")
+      throw new Error(line + tr(" 的 type 应为 CV 或 MV", " · type must be CV or MV"))
     const misplaced = (
       type === "cv" ? ["slew", "direction"] : ["role", "precision", "scale", "tol", "priority", "paired_mv"]
     ).find((k) => r[k])
-    if (misplaced) throw new Error(line + " 是 " + type.toUpperCase() + "，请将 " + misplaced + " 留空")
+    if (misplaced)
+      throw new Error(
+        line +
+          tr(" 是 ", " is a ") +
+          type.toUpperCase() +
+          tr("，请将 ", ". Leave ") +
+          misplaced +
+          tr(" 留空", " blank"),
+      )
     const common = {
       ...emptyPoint(type),
       id: r.id ?? "",
@@ -491,7 +605,7 @@ function rowsAsTable(rows: unknown[], legacy: boolean) {
             scale: r.scale ?? "",
             tol: r.tol ?? "",
           },
-          legacy,
+          !Object.hasOwn(r, "precision"),
         ),
       )
       links.push(r.paired_mv ? r.paired_mv.split("|").map((x) => x.trim()) : [])
@@ -499,25 +613,48 @@ function rowsAsTable(rows: unknown[], legacy: boolean) {
   })
   const pairs = links.map((names, i) => {
     for (const n of names)
-      if (!mv.some((r) => r.id === n)) throw new Error(cv[i].id + " 关联的 MV 不存在，请检查 " + n)
-    if (new Set(names).size !== names.length) throw new Error(cv[i].id + " 重复填写了同一个 MV")
+      if (!mv.some((r) => r.id === n))
+        throw new Error(cv[i].id + tr(" 关联的 MV 不存在，请检查 ", " references an unknown MV · ") + n)
+    if (new Set(names).size !== names.length)
+      throw new Error(cv[i].id + tr(" 重复填写了同一个 MV", " lists the same MV twice"))
     return mv.map((r) => Number(names.includes(r.id)))
   })
   return { cv, mv, pairs }
 }
+export function validateCVInput(r: Record<string, unknown>, label: string) {
+  const allowed = ["id", "unit", "role", "min", "max", "precision", "tol", "scale", "priority"]
+  if (
+    !r ||
+    typeof r !== "object" ||
+    Object.keys(r).some((k) => !allowed.includes(k)) ||
+    typeof r.id !== "string" ||
+    typeof r.unit !== "string" ||
+    !["track", "zone", "dv"].some((role) => r.role === role) ||
+    !Number.isFinite(r.min) ||
+    !Number.isFinite(r.max) ||
+    (r.scale != null && !Number.isFinite(r.scale)) ||
+    ["tol", "priority"].some((k) => k in r && !Number.isFinite(r[k]))
+  )
+    throw new Error(label + tr(" 的接口字段缺失或类型不正确", " has missing or invalid fields"))
+  if (r.role === "track") {
+    const precision = "precision" in r ? r.precision : (r.tol ?? r.scale)
+    if (typeof precision !== "number" || !Number.isFinite(precision) || precision <= 0)
+      throw new Error(label + tr(" 需要填写正的单侧精度 precision", " needs a positive one-sided precision"))
+  } else if (r.precision != null)
+    throw new Error(label + tr(" 只有跟踪点需要填写 precision", " only accepts precision in tracking mode"))
+}
+
 function parsePointJSON(text: string): Table {
   let body
   try {
     body = JSON.parse(text)
   } catch {
-    throw new Error("JSON 格式不正确，请检查引号、逗号和括号")
-  }
-  if (Array.isArray(body))
-    return rowsAsTable(
-      body,
-      body.every((r) => !Object.hasOwn(r ?? {}, "precision")),
+    throw new Error(
+      tr("JSON 格式不正确，请检查引号、逗号和括号", "Invalid JSON. Check quotes, commas and brackets."),
     )
-  if (Array.isArray(body?.points)) return rowsAsTable(body.points, false)
+  }
+  if (Array.isArray(body)) return rowsAsTable(body)
+  if (Array.isArray(body?.points)) return rowsAsTable(body.points)
   const profile = body?.profile ?? body
   if (Array.isArray(profile?.cv) && Array.isArray(profile?.mv)) {
     const { cv, mv, pairing, gain_sign } = profile
@@ -530,31 +667,33 @@ function parsePointJSON(text: string): Table {
       mv.length > 128 ||
       !pairing.every(Array.isArray)
     )
-      throw new Error("接口点表需要完整的 pairing 和 gain_sign")
-    for (const [kind, rows] of [
-      ["cv", cv],
-      ["mv", mv],
-    ] as const) {
-      const keys = kind === "cv" ? ["min", "max", "scale", "priority"] : ["min", "max", "slew"]
-      rows.forEach((r: Record<string, unknown>, index: number) => {
-        if (
-          !r ||
-          typeof r.id !== "string" ||
-          typeof r.unit !== "string" ||
-          keys.some((k) => !Number.isFinite(r[k])) ||
-          (kind === "cv" && (typeof r.role !== "string" || ("tol" in r && !Number.isFinite(r.tol))))
+      throw new Error(tr("接口点表需要完整的 pairing 和 gain_sign", "Include both pairing and gain_sign"))
+    cv.forEach((r: Record<string, unknown>, index: number) => validateCVInput(r, "CV " + (index + 1)))
+    mv.forEach((r: Record<string, unknown>, index: number) => {
+      if (
+        !r ||
+        typeof r.id !== "string" ||
+        typeof r.unit !== "string" ||
+        ["min", "max", "slew"].some((k) => !Number.isFinite(r[k]))
+      )
+        throw new Error(
+          "MV " + (index + 1) + tr(" 的接口字段缺失或类型不正确", " has missing or invalid fields"),
         )
-          throw new Error(kind.toUpperCase() + " " + (index + 1) + " 的接口字段缺失或类型不正确")
-      })
-    }
+    })
     const { cv: cs, mv: ms, pairs } = initial(profile)
     return { cv: cs, mv: ms, pairs }
   }
-  throw new Error("请粘贴点表 JSON 模板、点位数组或完整接入资料")
+  throw new Error(
+    tr(
+      "请粘贴点表 JSON 模板、点位数组或完整接入资料",
+      "Paste a JSON tag list, a point array or an interface profile",
+    ),
+  )
 }
 function parseSheet(text: string) {
   const lines = text.split(/\r?\n/).filter((x) => x.trim())
-  if (lines.length < 3 || lines.length > 385) throw new Error("请带表头粘贴，至少包含一个 CV 和一个 MV")
+  if (lines.length < 3 || lines.length > 385)
+    throw new Error(tr("请带表头粘贴，至少包含一个 CV 和一个 MV", "Include the header row, a CV and an MV"))
   const delim = lines[0].includes("\t") ? "\t" : ","
   const headers = splitLine(lines.shift()!, delim).map((x) => x.toLowerCase())
   if (
@@ -562,18 +701,27 @@ function parseSheet(text: string) {
     headers.some((x) => !columns.includes(x) && !advanced.includes(x)) ||
     new Set(headers).size !== headers.length
   )
-    throw new Error("表头不匹配。若只需按点名带入单位，请选择「匹配单位」。")
+    throw new Error(
+      tr(
+        "表头不匹配。若只需按点名带入单位，请选择「匹配单位」。",
+        "Unexpected headers. Use Match units to import units only.",
+      ),
+    )
   const rows = lines.map((line, index) => {
     const cols = splitLine(line, delim, false)
-    if (cols.length !== headers.length) throw new Error("第 " + (index + 2) + " 行列数不匹配")
+    if (cols.length !== headers.length)
+      throw new Error(
+        tr("第 ", "Row ") + (index + 2) + tr(" 行列数不匹配", " has the wrong number of columns"),
+      )
     return Object.fromEntries(
       headers.map((h, i) => [h, ["id", "unit"].includes(h) ? cols[i] : cols[i].trim()]),
     )
   })
-  return rowsAsTable(rows, !headers.includes("precision"))
+  return rowsAsTable(rows)
 }
 export function parseTable(text: string) {
-  if (new TextEncoder().encode(text).length > 524288) throw new Error("点表最多 512 KiB")
+  if (new TextEncoder().encode(text).length > 524288)
+    throw new Error(tr("点表最多 512 KiB", "Tag list exceeds 512 KiB"))
   const raw = text.replace(/^\uFEFF/, "")
   const result = /^\s*[[{]/.test(raw) ? parsePointJSON(raw) : parseSheet(raw)
   const error = checkTable(result)

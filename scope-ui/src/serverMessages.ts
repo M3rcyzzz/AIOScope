@@ -1,0 +1,192 @@
+export const messages: Record<string, string> = {
+  模型目录需要是真实目录: "The model directory must be a real directory.",
+  "请指定 --mqtt-config": "Specify --mqtt-config.",
+  "--mqtt-model 应为 --models 目录中模型库可见的文件名":
+    "Choose a visible model file under --models for --mqtt-model.",
+  "请先启动在线接口，确认连接后再设置自动启动":
+    "Start the interface and confirm the connection before enabling automatic startup.",
+  "接口配置已变化，请重新核对后再设置": "Interface changed. Review the settings again.",
+  "未自动启动。请核对接口配置和已固定的权重文件，再手动启动并重新设置。":
+    "Automatic startup skipped. Check the interface and pinned weights, then start manually and re-enable automatic startup.",
+  尚未配置模型接口: "Model interface not configured",
+  请在推理机上修改指定的接口配置: "Edit this interface on the inference host.",
+  请检查接口配置请求: "Check the interface request.",
+  接口地址格式有误: "Invalid interface address.",
+  "服务状态已变化或正在运行。停止后再核对接口配置":
+    "Service changed or is running. Stop it before reviewing the configuration.",
+  更换地址或站点后请重新设置认证: "Set credentials again after changing the address or site.",
+  "请选择可用模型、设备和权重分支": "Select a model, device and weight branch.",
+  "启动推理需要 PyTorch 和 NumPy": "Inference requires PyTorch and NumPy.",
+  接口配置超过大小限制: "Profile exceeds the size limit.",
+  "配置已保存，启动失败。请检查模型或服务依赖后重试":
+    "Profile saved, but startup failed. Check the model and dependencies before retrying.",
+  "找不到模型目录，请检查 --models": "Model directory not found. Check --models.",
+  "请选择有可信来源的 M2 或 M3 权重文件（.pt、.pth、.ckpt）":
+    "Choose trusted M2 or M3 weights (.pt, .pth or .ckpt).",
+  "权重为空或超过 2 GiB，请使用服务器模型目录": "Empty file or over 2 GiB. Use the server model directory.",
+  正在导入另一个文件: "Another import is in progress.",
+  "磁盘可用空间不足，请保留采集所需空间": "Insufficient disk space for capture.",
+  文件传输中断: "File transfer interrupted.",
+  "文件不是有效的 PyTorch 权重包，请核对文件格式": "Invalid PyTorch weights. Check the file format.",
+  "已存在同名模型，请改名后导入": "Model name already exists. Rename the file before importing.",
+  操作参数无效: "Invalid operation parameters.",
+  接口或会话已变化: "Interface or session changed.",
+  "暂不能调整 SP，请核对会话、下发状态和测量质量":
+    "Cannot change the setpoint. Check session, output status and measurement quality.",
+  影子模式参数无效: "Invalid shadow mode setting.",
+  只读接口或历史回放已锁定影子模式: "Shadow mode is locked for read-only interfaces and replay.",
+  "接口离线、下发中或有指令在途": "Interface offline or command in progress.",
+  "操作记录不可用，保留影子模式": "Audit log unavailable. Shadow mode remains on.",
+  "变更未确认，请核对运行状态": "Change unconfirmed. Check runtime status.",
+  请求格式错误: "Invalid request format.",
+  "状态已变化，请核对当前模型后重试": "State changed. Verify the current model and retry.",
+  请先停止当前实例: "Stop the active session first.",
+  请选择自动启动状态: "Choose an automatic startup option.",
+  只采集模式不接受模型或控制参数: "Capture only does not accept model or control parameters.",
+  正在应用上一项操作: "Previous operation still in progress.",
+  接口仅允许观察: "This interface is read-only.",
+  "请重新核对本地 SP": "Review the local setpoint.",
+  影子模式已锁定下发: "Shadow mode blocks commands.",
+  "当前条件不允许下发，请检查会话、采集状态和执行许可":
+    "Commands unavailable. Check the session, capture and execution permission.",
+  "操作记录无法写入，已阻止启用下发": "Cannot enable commands because the audit log is unavailable.",
+  "当前状态不支持此操作，请刷新": "Action unavailable. Refresh the page.",
+  启动配置不完整: "Incomplete startup configuration.",
+  不支持此启动配置: "Unsupported startup configuration.",
+  "当前 Python 环境缺少 paho-mqtt，请使用带 MQTT 的部署包":
+    "Missing paho-mqtt. Install the package with MQTT support.",
+  请先配置模型接口并重新核对站点: "Configure the model interface and verify the site.",
+  请刷新并重新选择模型: "Refresh and select a model again.",
+  "权重已移动或无法读取，请刷新模型目录": "Weights moved or unreadable. Refresh the model directory.",
+  "权重文件已变化，请刷新后重选": "Weights changed. Refresh and select again.",
+  请先配置现场接口并确认站点: "Configure the field interface and verify the site.",
+  "采集需要 Paho MQTT，请使用工厂部署包或安装 mqtt 可选依赖":
+    "Capture requires Paho MQTT. Use the plant package or install the mqtt extra.",
+  滞后配置超出范围: "Lag setting out of range.",
+  滞后区间无效: "Invalid lag interval.",
+  "已固定的权重摘要发生变化，拒绝自动启动": "Pinned weight hash changed. Automatic startup blocked.",
+  "文件不是受支持的 M2 或 M3 权重包，请核对 checkpoint 格式":
+    "Unsupported M2 or M3 checkpoint. Check the file format.",
+  权重包内容或大小不受支持: "Unsupported weight package contents or size.",
+  "此文件没有 EMA 权重，请改用主权重": "EMA weights unavailable. Select the main weights.",
+  "无法匹配 M2 或 M3 权重与网络结构，请核对架构、配置和权重格式":
+    "Model architecture mismatch. Check the M2 or M3 configuration and weight format.",
+  "权重在加载期间发生变化，请刷新后重选": "Weights changed during loading. Refresh and select again.",
+  "模型中存在非有限值，请更换权重": "Non-finite model parameters. Choose different weights.",
+  "现场接口配置已变化，请刷新并重新确认": "Interface changed. Refresh and confirm again.",
+  "接口启动或读写失败，请检查监听地址、端口、证书和存储空间":
+    "Interface startup or I/O failed. Check address, port, certificate and free space.",
+  "托管的 MQTT 服务已退出，已停止推理": "Managed MQTT service stopped. Inference halted.",
+  "接口启动失败，请核对配置、证书与本机依赖":
+    "Interface startup failed. Check configuration, certificates and local dependencies.",
+  "无法完整写入接口日志，已停止服务。请检查磁盘余量、日志配额和目录权限。":
+    "Service stopped because the log could not be written. Check disk space, quota and permissions.",
+  "同一装置由另一个 MQTT 客户端接管，已停止本次服务":
+    "Another MQTT client took over this unit. Service stopped.",
+  "此环境无法使用 CUDA，请检查显卡与 PyTorch 或选择 CPU":
+    "CUDA unavailable. Check the GPU and PyTorch or select CPU.",
+  "现场运行拒绝示例模型，请使用正式发布的 M2 或 M3 权重":
+    "Demo weights are blocked in the field. Use released M2 or M3 weights.",
+  接口协议已变化: "Interface protocol changed.",
+  "当前模型指纹与站点配置不匹配，请核对权重和分支":
+    "Model hash differs from the site profile. Check the weights and branch.",
+  "模型预热未通过，请核对权重、点表维度和设备资源":
+    "Warm-up failed. Check weights, tag dimensions and device resources.",
+  历史回放: "Historical replay",
+  无法绑定采集器或模型指纹不匹配: "Capture unavailable or model hash mismatch.",
+  模型依赖: "model dependency",
+  "只能调整跟踪 CV 的设定值": "Only tracking CVs support setpoint changes.",
+  "CV 角色应为 track、zone 或 dv": "CV role must be track, zone or dv.",
+  "跟踪点需要正的单侧精度 precision": "Tracking requires a positive one-sided precision.",
+  "跟踪点的 precision 和 tol 应相同": "Tracking precision and tol must match.",
+  "只有跟踪点可填写 precision": "Only tracking points accept precision.",
+  通道上下限无效: "Invalid channel limits.",
+  "观察范围过小，无法计算标度": "Span too narrow to calculate scale.",
+  "需要完整的 v1 接口配置，请核对字段": "Check the required v1 profile fields.",
+  "站点和装置标识应使用英文、数字、点、横线或下划线":
+    "Use letters, digits, periods, hyphens and underscores for site and unit IDs.",
+  "请选择 bench 联调或 field 现场": "Choose bench or field.",
+  模型指纹格式错误: "Invalid model hash.",
+  "路径前缀请使用斜杠分隔的英文、数字、点、横线或下划线":
+    "Use slash-separated letters, digits, periods, hyphens and underscores for the prefix.",
+  请选择仅观察或允许手动启用控制: "Select observation only or manual control enablement.",
+  无效的数据来源: "Invalid data source.",
+  "回放来源说明最多 120 个可打印字符": "Replay source must be at most 120 printable characters.",
+  "请选择 HTTP 或 MQTT": "Choose HTTP or MQTT.",
+  托管模式需要明确指定协议: "Select a protocol for managed mode.",
+  "HTTP 监听需要由 Scope 托管": "HTTP requires a Scope-managed listener.",
+  "地址或认证字段不符。证书和密码文件只能由推理机本地配置":
+    "Check address and authentication fields. Set certificate and password files on the host.",
+  "请核对服务地址、端口和 TLS 设置": "Check service address, port and TLS.",
+  "请填写推理机绑定的具体 IPv4 地址，不能监听全部网卡": "Use a specific IPv4 address on the inference host.",
+  "服务监听端口应在 1024 至 65535 之间": "Use a listener port between 1024 and 65535.",
+  "托管接口缺少有效凭据，请重新发布接口": "Missing managed credentials. Republish the interface.",
+  "请填写有效的 Broker 主机名或 IP": "Enter a valid broker host or IP address.",
+  "历史回放只允许本机观察，不能下发": "Replay is restricted to local observation. Commands are disabled.",
+  "非回环地址需要 TLS 和有效的服务器证书":
+    "Non-loopback connections require TLS and a valid server certificate.",
+  联调配置只允许回环地址: "Bench mode requires a loopback address.",
+  "联调专用站点名为 bench": "Use the site name bench for commissioning.",
+  现场与联调需使用不同的站点名: "Use different site names for field and bench.",
+  请核对通道数量: "Check the channel counts.",
+  证书及密码文件请使用本机绝对路径: "Use absolute local paths for certificates and password files.",
+  "请同时配置 TLS 客户端证书和私钥": "Provide both a TLS client certificate and its private key.",
+  请选择一种密码来源: "Select one password source.",
+  "Broker 账号和密码需要配套提供": "Provide both broker username and password.",
+  现场连接需要账号认证或客户端证书: "Field connections require credentials or a client certificate.",
+  "请检查采样周期、输入时效、指令有效期和回执时限，单位均为毫秒":
+    "Check period, sample age, command TTL and ACK timeout in milliseconds.",
+  "请检查通道标识、单位与字段，标识应唯一": "Check channel IDs, units and fields. IDs must be unique.",
+  "CV 角色、标度或优先级无效": "Invalid CV role, scale or priority.",
+  "CV 容差应为正数": "CV tolerance must be positive.",
+  "MV 每拍最大变化量应大于零且不超过量程": "MV change per step must be positive and within its span.",
+  "MV 作用方向无效": "Invalid MV direction.",
+  "配对矩阵需要按 CV 行、MV 列提供 0 或 1":
+    "Pairing must contain 0 or 1, with one row per CV and one column per MV.",
+  "接口配置、私钥和密码文件应由当前账号或 root 持有，权限 0600":
+    "Profile, private key and password files must have mode 0600 and be owned by this account or root.",
+  接口配置或凭据过大: "Profile or credentials too large.",
+  "无法读取接口配置，请检查路径和权限": "Cannot read profile. Check path and permissions.",
+  "本机联调仅支持 Scope 托管的 127.0.0.1 TLS 在线接口":
+    "Local commissioning requires a Scope-managed TLS interface on 127.0.0.1.",
+  请选择有效的接口环境: "Select a valid interface environment.",
+  "无效的 MQTT 凭据": "Invalid MQTT credentials.",
+  "请安装 mosquitto 和 mosquitto_passwd，并用非 root 账号启动 Scope":
+    "Install mosquitto and mosquitto_passwd. Run Scope as a non-root user.",
+  "托管 TLS 需要安装 OpenSSL": "Managed TLS requires OpenSSL.",
+  "监听地址不属于本机或端口已占用，请更换地址或端口":
+    "Address unavailable or port in use. Choose another address or port.",
+  "无法生成 MQTT 凭据": "Cannot generate MQTT credentials.",
+  "MQTT 密码格式不受支持": "Unsupported MQTT password format.",
+  "签发本机证书失败，请检查 OpenSSL 和状态目录":
+    "Certificate issuance failed. Check OpenSSL and the state directory.",
+  请检查证书目录: "Check the certificate directory.",
+  不能读取接口证书有效期: "Cannot read certificate validity.",
+  "证书尚未生效，请核对服务器时间": "Certificate not yet valid. Check server time.",
+  "证书已失效，请在停机后更新证书": "Certificate expired. Stop the service and renew it.",
+  "无法读取接口证书，请检查权限或重新配置": "Cannot read certificate. Check permissions or reconfigure.",
+  "MQTT 监听失败，请检查端口、证书和 Mosquitto 安装":
+    "MQTT listener failed. Check port, certificate and Mosquitto installation.",
+  "缺少匹配的 PublicSpec，无法确定通道和量纲": "No matching PublicSpec for channel names and units.",
+  通道矩阵超过单拍展示预算: "Channel matrix too large to display.",
+  "批次下标应为 0 至 65535": "Batch index must be between 0 and 65535.",
+  "请提供 Flight 会话 ID 或唯一前缀": "Enter a Flight session ID or unique prefix.",
+  "此 Flight 文件没有推理调用": "No inference calls in this Flight file.",
+  "Flight 会话不存在或前缀不唯一": "Flight session missing or prefix ambiguous.",
+  所选会话没有推理调用: "No inference calls in the selected session.",
+  "Flight 读取器已关闭": "Flight reader closed.",
+  "Flight 日志必须是普通文件": "Flight log must be a regular file.",
+  "Flight 快照已被替换，请重新打开": "Flight snapshot replaced. Reopen it.",
+  记录与会话不匹配: "Record does not match the session.",
+  会话索引无效: "Invalid session index.",
+  缺少推理调用: "Missing inference calls.",
+  "未收到有效采集心跳，等待接收器恢复": "No valid capture heartbeat. Waiting for the receiver.",
+  "无法只读打开 Flight 日志，请检查文件权限或等待采集服务恢复":
+    "Cannot open the Flight log for reading. Check permissions or wait for capture to recover.",
+  无效的时间窗口: "Invalid time window.",
+  "操作未完成，请检查权限、空间或进程状态":
+    "Operation failed. Check permissions, disk space and process status.",
+  "接口或公钥证书不可用，请检查现场配置":
+    "Interface or public certificate unavailable. Check the field configuration.",
+  请检查操作记录的文件所有者和权限: "Check the audit log owner and permissions.",
+}
